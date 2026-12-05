@@ -42,8 +42,13 @@ export function rockAt(x: number, z: number): number {
 
 /** 1 = campo di spezia (sabbia rossa), 0 = sabbia normale. */
 export function spiceAt(x: number, z: number): number {
-  return smooth(0.58, 0.68, fbm(x * 0.0032 - 55.2, z * 0.0032 + 12.9, 3)) * (1 - rockAt(x, z));
+  return spiceRaw(x, z) * (1 - rockAt(x, z));
 }
+export function spiceRaw(x: number, z: number): number {
+  return smooth(0.58, 0.68, fbm(x * 0.0032 - 55.2, z * 0.0032 + 12.9, 3));
+}
+/** Ultima roccia calcolata da heightAt (evita di ricalcolarla nei riquadri). */
+export let lastRock = 0;
 
 // direzione del vento dominante: le dune hanno il crinale perpendicolare
 const WX = 0.8, WZ = 0.6;
@@ -66,6 +71,7 @@ export function heightAt(x: number, z: number): number {
   const d2 = (wx * -0.45 + wz * 0.89) * 0.031 + noise(x * 0.01, z * 0.01) * 1.5;
   dunes += duneProfile(d2 - Math.floor(d2)) * 2.2;
   const r = rockAt(x, z);
+  lastRock = r;
   let h = base + dunes * (1 - r * 0.9);
   if (r > 0) {
     const top = 26 + 22 * noise(x * 0.004 + 3, z * 0.004 + 9);

@@ -1,6 +1,7 @@
 // Prede del deserto, costruite in codice: mietitrici di spezia (col trasportatore che arriva a salvarle),
 // carovane di cingolati, pellegrini a piedi coi battitori, ricognitori in volo.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { heightAt, rockAt, spiceAt } from './world';
 import type { Fx } from './fx';
 
@@ -251,8 +252,38 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
   let nid = 1;
   let night = 0;
 
+  /**
+   * Fonde i pezzi fermi di un modello in una mesh per materiale: un cingolato passa da ~20 a ~5 chiamate di disegno.
+   * Restano separati i pezzi che si muovono o cambiano luce (fari, lampeggianti, antenne, cavi, ali, fascio).
+   */
+  function bake(g: THREE.Group, keep: Set<THREE.Object3D>) {
+    const groups = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; shadow: boolean }>();
+    for (const c of [...g.children]) {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh || keep.has(m) || m.userData.flap || m.userData.cable || m.userData.dyn || Array.isArray(m.material)) continue;
+      m.updateMatrix();
+      const geo = (m.geometry.index ? m.geometry : m.geometry).clone().applyMatrix4(m.matrix);
+      if (geo.attributes.color) geo.deleteAttribute('color');
+      let e = groups.get(m.material as THREE.Material);
+      if (!e) groups.set(m.material as THREE.Material, (e = { geos: [], shadow: false }));
+      e.geos.push(geo.index ? geo : geo);
+      e.shadow ||= m.castShadow;
+      g.remove(m);
+      m.geometry.dispose();
+    }
+    for (const [mat, e] of groups) {
+      const merged = mergeGeometries(e.geos.map((x) => (x.index ? x.toNonIndexed() : x)), false);
+      for (const x of e.geos) x.dispose();
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = e.shadow;
+      g.add(mesh);
+    }
+  }
+
   function add(kind: Kind, g: THREE.Group, x: number, z: number, yaw: number, extra: Partial<Ent> = {}): Ent {
     const e: Ent = { id: nid++, kind, g, x, y: heightAt(x, z), z, yaw, speed: 0, state: 'idle', t: Math.random() * 10, alertT: 0, lamps: [], lights: [], ...extra };
+    bake(g, new Set<THREE.Object3D>([...e.lamps, ...e.lights, ...(e.piston ? [e.piston] : []), ...(e.beam ? [e.beam] : [])]));
     scene.add(g);
     ents.push(e);
     return e;
@@ -320,8 +351,7 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
       : randomRing(cx, cz, 300, 600, (x, z) => rockAt(x, z) === 0);
     if (!p || rockAt(p.x, p.z) > 0.05) return;
     const h = buildHunter();
-    const e = add('hunter', h.g, p.x, p.z, Math.random() * 6.28, { lamps: h.lamps, speed: 12, dropT: 2 });
-    e.piston = h.dish;
+    const e = add('hunter', h.g, p.x, p.z, Math.random() * 6.28, { lamps: h.lamps, speed: 12, dropT: 2, piston: h.dish });
     if (near) e.home = { x: near.x, z: near.z };
   }
   function dropMine(x: number, z: number) {
@@ -349,6 +379,14 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
     spawnHunter(cx, cz, p);
     spawnHunter(cx, cz, p);
     return e;
+  }
+
+  /** Una carica, un ricognitore e un trasportatore vicino al punto: solo per compilare gli shader all'avvio. */
+  function prewarm(x: number, z: number) {
+    dropMine(x + 20, z);
+    spawnDrone(x, z);
+    const h = ents.find((e) => e.kind === 'harvester');
+    if (h) callCarrier(h);
   }
 
   function callCarrier(h: Ent) {
@@ -395,12 +433,14 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
    */
   function update(dt: number, wx: number, wz: number, noise: number, storm: number, time: number, elapsed: number) {
     // popolazione attorno al verme
+    let spawned = false;
+    const once = (f: () => void) => { if (!spawned) { spawned = true; f(); } };
     const count = (k: Kind) => ents.reduce((n, e) => n + (e.kind === k && e.state !== 'gone' ? 1 : 0), 0);
-    if (count('harvester') < 3) spawnHarvester(wx, wz);
-    if (ents.filter((e) => e.kind === 'truck' && !e.leader).length < 2) spawnConvoy(wx, wz);
-    if (ents.filter((e) => e.kind === 'walker').length < 14) spawnWalkers(wx, wz);
-    if (elapsed > 45 && count('drone') < 2 + Math.min(2, Math.floor(elapsed / 120))) spawnDrone(wx, wz);
-    if (elapsed > 50 && count('hunter') < Math.min(4, 1 + Math.floor((elapsed - 50) / 80))) spawnHunter(wx, wz);
+    if (count('harvester') < 3) once(() => spawnHarvester(wx, wz));
+    if (ents.filter((e) => e.kind === 'truck' && !e.leader).length < 2) once(() => spawnConvoy(wx, wz));
+    if (ents.filter((e) => e.kind === 'walker').length < 14) once(() => spawnWalkers(wx, wz));
+    if (elapsed > 45 && count('drone') < 2 + Math.min(2, Math.floor(elapsed / 120))) once(() => spawnDrone(wx, wz));
+    if (elapsed > 50 && count('hunter') < Math.min(4, 1 + Math.floor((elapsed - 50) / 80))) once(() => spawnHunter(wx, wz));
 
     for (let i = ents.length - 1; i >= 0; i--) {
       const e = ents[i];
@@ -623,6 +663,6 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
     for (const e of [...ents]) remove(e);
   }
 
-  return { ents, update, remove, alert, setNight, clear, spawnHarvester, spawnConvoy, spawnWalkers, spawnGolden, spawnHunter };
+  return { ents, update, remove, alert, setNight, clear, spawnHarvester, spawnConvoy, spawnWalkers, spawnGolden, spawnHunter, prewarm };
 }
 export type Prey = ReturnType<typeof createPrey>;

@@ -2,7 +2,8 @@
 // Il materiale è un MeshStandardMaterial con la sabbia scritta nello shader: increspature del vento, crinali più
 // chiari, scintille di quarzo, spezia rossa, roccia a strati. I bordi hanno una "gonna" che copre le crepe fra i LOD.
 import * as THREE from 'three';
-import { heightAt, rockAt, spiceAt } from './world';
+import { heightAt, spiceRaw } from './world';
+import * as Wd from './world';
 
 export const CHUNK = 192;
 export const TRAIL_N = 24;
@@ -104,15 +105,21 @@ export function makeSandMaterial(): THREE.MeshStandardMaterial {
 
 type Chunk = { key: string; cx: number; cz: number; lod: number; mesh: THREE.Mesh };
 
-function buildGeometry(cx: number, cz: number, n: number): THREE.BufferGeometry {
+/** A pezzi: cede il controllo ogni poche righe (il riquadro fitto costa ~10 ms, si spalma su più frame). */
+function* buildGeometry(cx: number, cz: number, n: number): Generator<void, THREE.BufferGeometry> {
   const step = CHUNK / n;
   const ox = cx * CHUNK, oz = cz * CHUNK;
   const W = n + 3; // gonna: un anello in più, abbassato
   const pos = new Float32Array(W * W * 3), nor = new Float32Array(W * W * 3), mix = new Float32Array(W * W * 2);
   // altezze con un bordo di una cella per le normali
   const G = n + 3;
-  const hs = new Float32Array(G * G);
-  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) hs[j * G + i] = heightAt(ox + (i - 1) * step, oz + (j - 1) * step);
+  const hs = new Float32Array(G * G), rs = new Float32Array(G * G);
+  for (let j = 0; j < G; j++)
+    for (let i = 0; i < G; i++) {
+      hs[j * G + i] = heightAt(ox + (i - 1) * step, oz + (j - 1) * step);
+      rs[j * G + i] = Wd.lastRock;
+      if (i === G - 1 && j % 6 === 5) yield;
+    }
   const H = (i: number, j: number) => hs[(j + 1) * G + (i + 1)];
   for (let j = 0; j < W; j++)
     for (let i = 0; i < W; i++) {
@@ -128,8 +135,10 @@ function buildGeometry(cx: number, cz: number, n: number): THREE.BufferGeometry 
       nor[k * 3] = -hx / l;
       nor[k * 3 + 1] = (2 * step) / l;
       nor[k * 3 + 2] = -hz / l;
-      mix[k * 2] = rockAt(x, z);
-      mix[k * 2 + 1] = spiceAt(x, z);
+      const rk = rs[(gj + 1) * G + (gi + 1)];
+      mix[k * 2] = rk;
+      mix[k * 2 + 1] = spiceRaw(x, z) * (1 - rk);
+      if (i === W - 1 && j % 8 === 7) yield;
     }
   const idx: number[] = [];
   for (let j = 0; j < W - 1; j++)
@@ -165,30 +174,43 @@ export function createTerrain(scene: THREE.Scene, radius: number) {
     return list;
   }
 
-  /** Costruisce i riquadri mancanti, al massimo `budget` per chiamata (0 = tutti). */
-  function update(px: number, pz: number, budget = 2) {
+  /** Costruisce i riquadri mancanti finché restano `budget` ms (0 = tutti); almeno uno per chiamata. */
+  let job: { key: string; cx: number; cz: number; lod: number; gen: Generator<void, THREE.BufferGeometry> } | null = null;
+
+  function install(key: string, cx: number, cz: number, lod: number, geo: THREE.BufferGeometry) {
+    const c = chunks.get(key);
+    if (c) {
+      c.mesh.geometry.dispose();
+      c.mesh.geometry = geo;
+      c.lod = lod;
+    } else {
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      scene.add(mesh);
+      chunks.set(key, { key, cx, cz, lod, mesh });
+    }
+  }
+
+  /** Costruisce i riquadri mancanti per al massimo `budget` ms a chiamata (0 = tutti subito). */
+  function update(px: number, pz: number, budget = 3) {
+    const t0 = performance.now();
     const list = want(px, pz);
     const keep = new Set<string>();
-    let built = 0;
-    for (const w of list) {
-      const key = `${w.cx},${w.cz}`;
-      keep.add(key);
-      const c = chunks.get(key);
-      if (c && c.lod === w.lod) continue;
-      if (budget && built >= budget) continue;
-      const geo = buildGeometry(w.cx, w.cz, w.lod);
-      if (c) {
-        c.mesh.geometry.dispose();
-        c.mesh.geometry = geo;
-        c.lod = w.lod;
-      } else {
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.receiveShadow = true;
-        mesh.matrixAutoUpdate = false;
-        scene.add(mesh);
-        chunks.set(key, { key, cx: w.cx, cz: w.cz, lod: w.lod, mesh });
+    for (const w of list) keep.add(`${w.cx},${w.cz}`);
+    if (job && !keep.has(job.key)) job = null;
+    while (true) {
+      if (!job) {
+        const w = list.find((w) => { const c = chunks.get(`${w.cx},${w.cz}`); return !c || c.lod !== w.lod; });
+        if (!w) break;
+        job = { key: `${w.cx},${w.cz}`, cx: w.cx, cz: w.cz, lod: w.lod, gen: buildGeometry(w.cx, w.cz, w.lod) };
       }
-      built++;
+      const r = job.gen.next();
+      if (r.done) {
+        install(job.key, job.cx, job.cz, job.lod, r.value);
+        job = null;
+      }
+      if (budget && performance.now() - t0 > budget) break;
     }
     for (const [key, c] of chunks)
       if (!keep.has(key)) {

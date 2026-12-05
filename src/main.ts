@@ -33,7 +33,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = q.has('soft') ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 4000);
 const RADIUS = low ? 4 : 5;
@@ -80,12 +80,13 @@ const skyU = {
 const hemi = new THREE.HemisphereLight(0xbcd4ff, 0x9a5e34, 1.0);
 const sun = new THREE.DirectionalLight(0xfff0d8, 3.4);
 sun.castShadow = true;
-sun.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048);
+const SM = Number(q.get('sm') || (low ? 1024 : 1536));
+sun.shadow.mapSize.set(SM, SM);
 sun.shadow.bias = -0.0005;
 sun.shadow.normalBias = 0.6;
 {
   const c = sun.shadow.camera;
-  c.left = -130; c.right = 130; c.top = 130; c.bottom = -130; c.near = 10; c.far = 700;
+  c.left = -110; c.right = 110; c.top = 110; c.bottom = -110; c.near = 10; c.far = 700;
 }
 scene.add(hemi, sun, sun.target);
 // riflessi per i metalli dei mezzi (senza, il metallo viene nero)
@@ -127,7 +128,7 @@ function adaptQuality(ms: number, t: number) {
   const base = sorted[Math.floor(sorted.length * 0.1)];
   const slow = frameMs.filter((x) => x > base * 1.4 && x > 12).length / frameMs.length;
   frameMs.length = 0;
-  if (slow > 0.08 && quality > 0.56) { quality = Math.max(0.55, quality * 0.85); calm = 0; resize(); }
+  if (slow > 0.16 && quality > 0.71) { quality = Math.max(0.7, quality * 0.9); calm = 0; resize(); }
   else if (slow < 0.015 && quality < 1 && ++calm >= 3) { quality = Math.min(1, quality * 1.08); calm = 0; resize(); }
 }
 
@@ -641,6 +642,12 @@ function noiseRadius() {
 // ---------- bot (test e titolo) ----------
 let botHold = false;
 const dbgLog: unknown[] = [];
+const profMax: Record<string, number> = {}, profSum: Record<string, number> = {};
+function prof(name: string, t0: number) {
+  const d = performance.now() - t0;
+  profMax[name] = Math.max(profMax[name] ?? 0, d);
+  profSum[name] = (profSum[name] ?? 0) + d;
+}
 function botInput(): { steer: number; hold: boolean } {
   let best: Ent | null = null, bd = 1e9;
   for (const e of prey.ents) {
@@ -678,8 +685,12 @@ function frame(now: number) {
   const dt = Math.max(0, Math.min(1 / 20, ms / 1000));
   if (slowT > 0) { slowT -= dt; if (slowT <= 0) timeScale = 1; }
   else timeScale += (1 - timeScale) * Math.min(1, dt * 4);
+  { const _t = performance.now();
   step(dt * timeScale);
+  prof('step', _t); }
+  { const _t = performance.now();
   composer.render();
+  prof('render', _t); }
   requestAnimationFrame(frame);
 }
 
@@ -691,7 +702,9 @@ function step(dt: number) {
     elapsed += dt;
     updateStorm(dt);
   }
+  { const _t = performance.now();
   applyDay();
+  prof('day', _t); }
 
   let steer = 0, hold = false;
   if (mode === 'play') {
@@ -782,7 +795,9 @@ function step(dt: number) {
   }
   if (mode === 'over') deadT += dt;
 
+  { const _t = performance.now();
   prey.update(dt, W.pos.x, W.pos.z, mode === 'play' || mode === 'title' ? noiseRadius() : 0, storm, simT, mode === 'play' ? elapsed : 30);
+  prof('prey', _t); }
 
   // suoni del mondo: mietitrice più vicina, sirene, battitori
   let nearH = 1e9;
@@ -803,12 +818,16 @@ function step(dt: number) {
   else A.ambience(0, 0, false, false, storm, 0, simT);
 
   if (storm > 0.05) fx.storm(camera.position.x + wind.x * -40, camera.position.y, camera.position.z + wind.y * -40, storm, wind.x, wind.y);
+  { const _t = performance.now();
   fx.update(dt);
+  prof('fx', _t); }
   headK = worm.updateBumps(dt, W.speed * dt);
   worm.fillTrail(sandUniforms.uTrail.value, headK);
   if (!W.air && (mode === 'play' || mode === 'title')) shake = Math.max(shake, W.charge * 0.35 * headK);
   A.musicIntensity(mode === 'play' ? 0.3 + W.charge * 0.35 + storm * 0.25 + Math.min(0.3, combo * 0.1) + (hunger < 25 ? 0.2 : 0) : 0.15);
-  terrain.update(W.pos.x, W.pos.z, 2);
+  { const _t = performance.now();
+  terrain.update(W.pos.x, W.pos.z, 3);
+  prof('terrain', _t); }
 
   // ombre attorno al verme
   sun.position.set(W.pos.x + sunDir.x * 300, Math.max(W.pos.y, heightAt(W.pos.x, W.pos.z)) + sunDir.y * 300, W.pos.z + sunDir.z * 300);
@@ -839,6 +858,23 @@ function step(dt: number) {
 }
 
 // ---------- avvio ----------
+// prepara gli shader di tutto quello che può comparire (altrimenti la prima mietitrice d'oro o carica costa 50-90 ms)
+{
+  const st = findStart();
+  worm.reset(st.x, st.z, 0);
+  W.mouth = 1;
+  prey.spawnGolden(st.x, st.z);
+  prey.spawnConvoy(st.x, st.z, 50, 80);
+  prey.spawnWalkers(st.x, st.z, 50, 80);
+  prey.spawnHunter(st.x, st.z);
+  prey.prewarm(st.x, st.z);
+  terrain.update(st.x, st.z, 0);
+  camera.position.set(st.x, heightAt(st.x, st.z) + 300, st.z);
+  camera.lookAt(st.x, heightAt(st.x, st.z), st.z);
+  fx.explosion(st.x, 0, st.z);
+  renderer.compile(scene, camera);
+  W.mouth = 0;
+}
 resetGame();
 applyDay();
 // costruisce tutto il terreno visibile prima del primo frame
@@ -856,5 +892,7 @@ requestAnimationFrame(frame);
   get state() { return { cam: [camera.position.x, camera.position.y, camera.position.z, camLook.x, camLook.y, camLook.z].map(Math.round), g: Math.round(heightAt(W.pos.x, W.pos.z)), vy: W.vy, mode, score, hunger, elapsed, eaten: eatenTotal, harvesters, combo: bestCombo, worm: { x: W.pos.x, y: W.pos.y, z: W.pos.z, air: W.air, R: W.R, seg: W.segCount }, prey: prey.ents.length, storm, dayT }; },
   setTime(t: number) { dayT = t; },
   log: dbgLog,
+  prof: { max: profMax, sum: profSum },
+  renderer, bloom, sun, scene, composer, setQ(v: number) { quality = v; resize(); },
   storm() { stormT = 0; },
 };

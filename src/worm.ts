@@ -275,7 +275,7 @@ export function createWorm(scene: THREE.Scene) {
 
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0), fwd = new THREE.Vector3(0, 0, 1), d3 = new THREE.Vector3();
-  const tmpM = new THREE.Matrix4();
+  const tmpM = new THREE.Matrix4(), eye = new THREE.Vector3();
   let wiggle = 0;
 
   /** Punto della scia a distanza `dist` dalla testa. */
@@ -306,7 +306,7 @@ export function createWorm(scene: THREE.Scene) {
       along(dist, v, d3);
       const t = i / n;
       const r = s.R * (1 - 0.72 * Math.pow(t, 1.6)) * (1 + 0.03 * Math.sin(wiggle - i * 0.7));
-      tmpM.lookAt(v.clone().add(d3), v, up);
+      tmpM.lookAt(eye.copy(v).add(d3), v, up);
       q.setFromRotationMatrix(tmpM);
       sc.set(r, r, Math.max(SPACING / 3.2 * 1.25, (SPACING / 3.2) * 1.35 * Math.max(1, r / 3)));
       m4.compose(v, q, sc);
