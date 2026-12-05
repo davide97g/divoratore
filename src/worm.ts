@@ -129,7 +129,7 @@ export function createWorm(scene: THREE.Scene) {
     // collare: le ultime placche, più spesse, fino al bordo della bocca
     const pts: THREE.Vector2[] = [];
     for (let i = 0; i <= 24; i++) {
-      const t = i / 24, y = -2.4 + t * 2.45;
+      const t = i / 24, y = -1.45 + t * 1.5;
       const r = 1.0 + 0.07 * t + 0.035 * Math.pow(Math.abs(Math.sin(t * Math.PI * 3)), 0.5);
       pts.push(new THREE.Vector2(r, y));
     }
@@ -163,46 +163,52 @@ export function createWorm(scene: THREE.Scene) {
   const throat = new THREE.Mesh(new THREE.CircleGeometry(0.8, 24), throatMat);
   throat.position.z = -3.9;
   head.add(throat);
-  // anelli di aghi cristallini lungo la gola, rivolti verso dentro e all'indietro
-  const needleMat = new THREE.MeshStandardMaterial({ color: 0xe4e2d6, roughness: 0.25, metalness: 0.1 });
+  // gola foderata di fili: anelli fitti di aghi sottili e lunghi che convergono verso il centro (come fanoni);
+  // chiari e appena luminosi, così si leggono anche nel buio della gola
+  const needleMat = new THREE.MeshStandardMaterial({ color: 0xf1e9d6, roughness: 0.3, metalness: 0.05, emissive: 0x3a3226, emissiveIntensity: 1 });
   const needle = new THREE.ConeGeometry(0.035, 1, 5).translate(0, 0.5, 0);
+  const filament = new THREE.CylinderGeometry(0.006, 0.022, 1, 4, 1).translate(0, 0.5, 0);
   {
-    const RINGS = 8, PER = 64;
-    const teeth = new THREE.InstancedMesh(needle, needleMat, RINGS * PER);
+    const RINGS = 9, PER = 120;
+    const teeth = new THREE.InstancedMesh(filament, needleMat, RINGS * PER);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), dv = new THREE.Vector3();
     let n = 0;
     for (let ring = 0; ring < RINGS; ring++) {
-      const z = 0.05 - ring * 0.42, r = 0.95 - ring * 0.025;
+      const z = 0.25 - ring * 0.36, r = 0.97 - ring * 0.022;
       for (let i = 0; i < PER; i++) {
-        const a = (i / PER) * Math.PI * 2 + ring * 0.21;
-        dv.set(-Math.cos(a), -Math.sin(a), -0.55 - ring * 0.05).normalize();
+        const a = (i / PER) * Math.PI * 2 + ring * 0.137;
+        // i primi anelli quasi radiali (si vedono dalla bocca), i più profondi piegati verso la gola
+        dv.set(-Math.cos(a), -Math.sin(a), -0.15 - ring * 0.09).normalize();
         q.setFromUnitVectors(up, dv);
-        const len = (0.34 - ring * 0.025) * (0.75 + 0.5 * ((i * 7919 + ring * 31) % 13) / 13);
+        const len = (0.62 - ring * 0.035) * (0.8 + 0.4 * (((i * 7919 + ring * 31) % 13) / 13));
         m.compose(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, z), q, new THREE.Vector3(1, len, 1));
         teeth.setMatrixAt(n++, m);
       }
     }
     head.add(teeth);
   }
-  // tre labbra: chiuse fanno un muso a cupola; aprendosi ogni meridiano si piega attorno al bordo della bocca
-  // (la base resta attaccata al collare) e si arriccia all'indietro come un fiore, mostrando carne e denti.
-  const lipFlesh = new THREE.MeshStandardMaterial({ color: 0xa8443a, roughness: 0.45, emissive: 0x3a0a03, emissiveIntensity: 0.4, side: THREE.BackSide });
-  const LIPS = 3, L = 1.35, HALF = Math.PI / LIPS, RIM = 1.08;
-  type Lip = { geo: THREE.BufferGeometry; base: Float32Array; teeth: THREE.InstancedMesh; tb: Float32Array };
+  // tre labbra. Aperta: la bocca resta un cilindro come il corpo, col bordo carnoso appena rientrato e una frangia
+  // di denti verso il centro; la gola è un tunnel scuro. Chiudendosi le tre labbra si piegano verso l'asse e fanno
+  // un muso a tre lobi con la fessura a Y. Ogni vertice ha una forma "aperta" e una "chiusa" e si interpola.
+  const lipFlesh = new THREE.MeshStandardMaterial({ color: 0x9a3e34, roughness: 0.5, emissive: 0x3a0a03, emissiveIntensity: 0.35, side: THREE.BackSide });
+  const LIPS = 3, HALF = Math.PI / LIPS, RIM = 1.07, LO = 0.75, LC = 1.25;
+  type Lip = { geo: THREE.BufferGeometry; shape: Float32Array; teeth: THREE.InstancedMesh; tshape: Float32Array };
   const lips: Lip[] = [];
-  const lipRho = (u: number) => RIM * Math.pow(Math.cos((u * Math.PI) / 2), 0.75) + 0.02;
-  const lipZ = (u: number) => L * Math.sin((u * Math.PI) / 2);
+  // forma aperta: cilindro corto che al bordo rientra (labbro spesso)
+  const openRho = (u: number) => RIM * (1 + 0.03 * Math.sin(u * Math.PI) - 0.13 * Math.pow(u, 3));
+  const openZ = (u: number) => LO * u;
+  // forma chiusa: lobo a cupola che converge sull'asse; ai bordi (|v| → 1) più basso, per la fessura fra le labbra
+  const closedRho = (u: number, v: number) => RIM * Math.pow(Math.cos((u * Math.PI) / 2), 0.8) * (1 - 0.1 * Math.abs(v) * u) + 0.01;
+  const closedZ = (u: number, v: number) => LC * Math.sin((u * Math.PI) / 2) * (1 - 0.45 * Math.pow(Math.abs(v), 3) * u) * (1 + 0.08 * (1 - v * v));
   for (let k = 0; k < LIPS; k++) {
     const th = (k / LIPS) * Math.PI * 2 + Math.PI / 2;
-    const NU = 14, NV = 12;
-    const base: number[] = [], idx: number[] = [], col: number[] = [];
+    const NU = 12, NV = 14;
+    const shape: number[] = [], idx: number[] = [], col: number[] = [];
     for (let i = 0; i <= NU; i++)
       for (let j = 0; j <= NV; j++) {
         const u = i / NU, v = (j / NV) * 2 - 1;
-        // bordi del labbro un po' più spessi e rialzati
-        const edge = Math.pow(Math.abs(v), 6) * 0.04;
-        base.push(th + v * HALF * 0.93, lipRho(u) * (1 + 0.05 * Math.sin(u * Math.PI)) + edge, lipZ(u));
-        const ridge = 0.62 + 0.38 * Math.abs(Math.cos(u * Math.PI * 5)) * (1 - u * 0.4);
+        shape.push(th + v * HALF * (0.995 - 0.03 * u), openRho(u), openZ(u), closedRho(u, v), closedZ(u, v));
+        const ridge = 0.66 + 0.34 * Math.abs(Math.cos(u * Math.PI * 3.5));
         col.push(ridge, ridge, ridge);
       }
     for (let i = 0; i < NU; i++)
@@ -211,7 +217,7 @@ export function createWorm(scene: THREE.Scene) {
         idx.push(a0, b0, c0, b0, d0, c0);
       }
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array((base.length / 3) * 3), 3));
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array((shape.length / 5) * 3), 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setIndex(idx);
     const outer = new THREE.Mesh(geo, skin);
@@ -219,48 +225,50 @@ export function createWorm(scene: THREE.Scene) {
     outer.frustumCulled = false;
     const flesh = new THREE.Mesh(geo, lipFlesh);
     flesh.frustumCulled = false;
-    // denti sulla faccia interna: 5 file di traverso, 8 lungo il labbro
-    const tn = 5 * 8;
-    const teeth = new THREE.InstancedMesh(needle, needleMat, tn);
+    // frangia di denti sulla faccia interna: 3 file fitte vicino al bordo
+    const PER = 40, ROWS = 3;
+    const teeth = new THREE.InstancedMesh(filament, needleMat, PER * ROWS);
     teeth.frustumCulled = false;
-    const tb: number[] = [];
-    for (let n = 0; n < tn; n++) {
-      const u = 0.08 + Math.floor(n / 5) * 0.1, v = ((n % 5) / 4) * 1.5 - 0.75;
-      tb.push(th + v * HALF, lipRho(u) * 0.94, lipZ(u), 0.4 - u * 0.25);
-    }
+    const ts: number[] = [];
+    for (let r = 0; r < ROWS; r++)
+      for (let n = 0; n < PER; n++) {
+        const u = 0.88 - r * 0.22, v = ((n + 0.5) / PER) * 2 - 1;
+        ts.push(th + v * HALF * 0.96, openRho(u) * 0.97, openZ(u), closedRho(u, v) * 0.9, closedZ(u, v) * 0.97, 0.5 - r * 0.08);
+      }
     head.add(outer, flesh, teeth);
-    lips.push({ geo, base: new Float32Array(base), teeth, tb: new Float32Array(tb) });
+    lips.push({ geo, shape: new Float32Array(shape), teeth, tshape: new Float32Array(ts) });
   }
   let lipOpen = -1;
   const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), tUp = new THREE.Vector3(0, 1, 0), tDir = new THREE.Vector3(), tP = new THREE.Vector3(), tS = new THREE.Vector3();
   function shapeLips(open: number) {
     if (Math.abs(open - lipOpen) < 0.004) return;
     lipOpen = open;
-    const phi = open * 0.95;
+    // le labbra si aprono prima alla base, poi in punta (un po' di ritardo dà il movimento organico)
     for (const lp of lips) {
       const pos = lp.geo.attributes.position as THREE.BufferAttribute;
       const arr = pos.array as Float32Array;
-      for (let i = 0; i < lp.base.length / 3; i++) {
-        const a = lp.base[i * 3], rho = lp.base[i * 3 + 1], z = lp.base[i * 3 + 2];
-        const ph = phi * (0.75 + 0.45 * (z / L)); // più verso la punta, più si arriccia
-        const dr = rho - RIM, c = Math.cos(ph), sn = Math.sin(ph);
-        const r2 = RIM + dr * c + z * sn, z2 = -dr * sn + z * c;
-        arr[i * 3] = Math.cos(a) * r2; arr[i * 3 + 1] = Math.sin(a) * r2; arr[i * 3 + 2] = z2;
+      const n = lp.shape.length / 5;
+      for (let i = 0; i < n; i++) {
+        const a = lp.shape[i * 5];
+        const zo = lp.shape[i * 5 + 2];
+        const k = THREE.MathUtils.smoothstep(open * 1.25 - (zo / LO) * 0.25, 0, 1);
+        const rho = lp.shape[i * 5 + 3] + (lp.shape[i * 5 + 1] - lp.shape[i * 5 + 3]) * k;
+        const z = lp.shape[i * 5 + 4] + (zo - lp.shape[i * 5 + 4]) * k;
+        arr[i * 3] = Math.cos(a) * rho; arr[i * 3 + 1] = Math.sin(a) * rho; arr[i * 3 + 2] = z;
       }
       pos.needsUpdate = true;
       lp.geo.computeVertexNormals();
-      for (let n = 0; n < lp.tb.length / 4; n++) {
-        const a = lp.tb[n * 4], rho = lp.tb[n * 4 + 1], z = lp.tb[n * 4 + 2], len = lp.tb[n * 4 + 3];
-        const ph = phi * (0.75 + 0.45 * (z / L));
-        const dr = rho - RIM, c = Math.cos(ph), sn = Math.sin(ph);
-        const r2 = RIM + dr * c + z * sn, z2 = -dr * sn + z * c;
-        // direzione: verso l'asse e un po' indietro, ruotata con il labbro
-        const d0 = -1, dz0 = -0.3;
-        const dr2 = d0 * c + dz0 * sn, dz2 = -d0 * sn + dz0 * c;
-        tDir.set(Math.cos(a) * dr2, Math.sin(a) * dr2, dz2).normalize();
+      const k = THREE.MathUtils.smoothstep(open, 0, 1);
+      for (let t = 0; t < lp.tshape.length / 6; t++) {
+        const o = t * 6, a = lp.tshape[o];
+        const rho = lp.tshape[o + 3] + (lp.tshape[o + 1] - lp.tshape[o + 3]) * k;
+        const z = lp.tshape[o + 4] + (lp.tshape[o + 2] - lp.tshape[o + 4]) * k;
+        // aperta: verso il centro e un po' in dentro; chiusa: ripiegati verso la gola
+        const dr = -1 * k - 0.3 * (1 - k), dz = -0.35 * k - 1 * (1 - k);
+        tDir.set(Math.cos(a) * dr, Math.sin(a) * dr, dz).normalize();
         tq.setFromUnitVectors(tUp, tDir);
-        tm.compose(tP.set(Math.cos(a) * r2, Math.sin(a) * r2, z2), tq, tS.set(1.3, len, 1.3));
-        lp.teeth.setMatrixAt(n, tm);
+        tm.compose(tP.set(Math.cos(a) * rho, Math.sin(a) * rho, z), tq, tS.set(1.4, lp.tshape[o + 5] * (0.3 + 0.7 * k), 1.4));
+        lp.teeth.setMatrixAt(t, tm);
       }
       lp.teeth.instanceMatrix.needsUpdate = true;
     }
@@ -303,6 +311,8 @@ export function createWorm(scene: THREE.Scene) {
     aim: new THREE.Vector3(),
     aimOn: false,
     aimT: 0,
+    /** test: bocca bloccata a questo valore (-1 = libera) */
+    mouthLock: -1,
   };
   const cruise = () => s.R * 1.3 + 3;
   const riseV = (p: number) => 18 + p * 14;
@@ -320,6 +330,7 @@ export function createWorm(scene: THREE.Scene) {
     s.pos.set(x, heightAt(x, z) - cruise(), z);
     s.yaw = yaw;
     s.dir.set(Math.sin(yaw), 0, Math.cos(yaw));
+    headDir.copy(s.dir);
     s.speed = 26;
     s.vy = s.uvy = 0;
     s.air = s.rising = false;
@@ -456,6 +467,7 @@ export function createWorm(scene: THREE.Scene) {
     const above = s.pos.y - heightAt(s.pos.x, s.pos.z);
     const want = s.air && above > -4 ? 1 : s.rising && above > -s.R * 2.5 ? 0.55 : 0;
     s.mouth += (want - s.mouth) * Math.min(1, dt * (want > s.mouth ? 7 : 3));
+    if (s.mouthLock >= 0) s.mouth = s.mouthLock;
 
     // scia
     const dx = s.pos.x - lastX, dy = s.pos.y - lastY, dz = s.pos.z - lastZ;
@@ -473,6 +485,7 @@ export function createWorm(scene: THREE.Scene) {
   const up = new THREE.Vector3(0, 1, 0), fwd = new THREE.Vector3(0, 0, 1), d3 = new THREE.Vector3();
   const tmpM = new THREE.Matrix4(), eye = new THREE.Vector3();
   let wiggle = 0;
+  const headDir = new THREE.Vector3(0, 0, 1);
 
   function draw(dt: number) {
     wiggle += dt * (s.air ? 1.5 : 3.5);
@@ -484,7 +497,7 @@ export function createWorm(scene: THREE.Scene) {
     let x1 = px[0] ?? x0, y1 = py[0] ?? y0, z1 = pz[0] ?? z0;
     let l = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
     for (let i = 0; i < n; i++) {
-      const dist = s.R * 2.25 + i * sp;
+      const dist = s.R * 1.35 + i * sp;
       while (acc + l < dist && idx < px.length - 1) {
         acc += l;
         x0 = x1; y0 = y1; z0 = z1;
@@ -508,7 +521,27 @@ export function createWorm(scene: THREE.Scene) {
     segs.count = n;
     segs.instanceMatrix.needsUpdate = true;
     head.position.copy(s.pos);
-    tmpM.lookAt(fwd.set(0, 0, 0), d3.copy(s.dir).negate(), up);
+    // la testa guarda lungo la scia (corda fra la testa e il punto a 1,4 raggi dietro), non lungo la velocità
+    // istantanea: così il collo non si spezza quando la traiettoria cambia di colpo (uscita, rientro)
+    {
+      let acc2 = 0, ax = s.pos.x, ay = s.pos.y, az = s.pos.z, bx = ax, by = ay, bz = az;
+      const want = s.R * 1.4;
+      for (let i = 0; i < px.length; i++) {
+        const l2 = Math.hypot(px[i] - ax, py[i] - ay, pz[i] - az);
+        if (acc2 + l2 >= want && l2 > 1e-4) {
+          const t2 = (want - acc2) / l2;
+          bx = ax + (px[i] - ax) * t2; by = ay + (py[i] - ay) * t2; bz = az + (pz[i] - az) * t2;
+          break;
+        }
+        acc2 += l2; ax = px[i]; ay = py[i]; az = pz[i]; bx = ax; by = ay; bz = az;
+      }
+      d3.set(s.pos.x - bx, s.pos.y - by, s.pos.z - bz);
+      if (d3.lengthSq() < 1e-6) d3.copy(s.dir); else d3.normalize();
+      // un filo di velocità per anticipare la curva
+      d3.multiplyScalar(0.8).addScaledVector(s.dir, 0.2).normalize();
+      headDir.lerp(d3, 1 - Math.exp(-dt * 14)).normalize();
+    }
+    tmpM.lookAt(fwd.set(0, 0, 0), d3.copy(headDir).negate(), up);
     head.quaternion.setFromRotationMatrix(tmpM);
     head.scale.setScalar(s.R);
     shapeLips(s.mouth);

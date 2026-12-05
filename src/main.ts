@@ -910,6 +910,14 @@ function step(dt: number) {
 
   updateAim(dt, simT);
   updateCamera(dt, simT);
+  // test: ?mouthcam=0..1 inquadra la bocca da davanti con l'apertura bloccata
+  if (q.has('mouthcam')) {
+    W.mouthLock = Number(q.get('mouthcam') || 1);
+    const ang = q.has('mcang') ? Number(q.get('mcang')) : 0.5;
+    tmpV.set(W.dir.x, 0, W.dir.z).normalize();
+    camera.position.set(W.pos.x + (tmpV.x * Math.cos(ang) - tmpV.z * Math.sin(ang)) * W.R * 4.5, W.pos.y + W.R * 1.2, W.pos.z + (tmpV.z * Math.cos(ang) + tmpV.x * Math.sin(ang)) * W.R * 4.5);
+    camera.lookAt(W.pos);
+  }
 
   // HUD
   if (mode === 'play' || mode === 'dying') {
