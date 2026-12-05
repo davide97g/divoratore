@@ -219,6 +219,89 @@ export function sWarn() {
   tone(180, 0.25, 0.2, 'square', 1, 0.22);
 }
 
+// ---------- colpi pesanti ----------
+// Ricetta: un sinusoide sub che crolla di tono in pochi centesimi (il "tum"), un click di rumore per l'attacco
+// (il "cl"), una saturazione che lo rende grasso e un'armonica filtrata sopra i 110 Hz, così il basso si sente
+// anche dagli altoparlanti dei telefoni. Sotto, la terra che trema: rumore marrone basso e lungo.
+let shaper: WaveShaperNode | null = null;
+function drive(): WaveShaperNode {
+  if (!shaper) {
+    shaper = ctx!.createWaveShaper();
+    const n = 1024, c = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = Math.tanh(x * 3.2) / Math.tanh(3.2); }
+    shaper.curve = c;
+    shaper.oversample = '4x';
+    shaper.connect(master);
+  }
+  return shaper;
+}
+/** Un colpo pesante. power ~0..1.5, pitch < 1 = più grave (stadio gigante). */
+export function sHeavy(power: number, when = 0, pitch = 1) {
+  if (!ctx || power < 0.02) return;
+  const t = ctx.currentTime + when;
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(150 * pitch, t);
+  o.frequency.exponentialRampToValueAtTime(44 * pitch, t + 0.07);
+  o.frequency.exponentialRampToValueAtTime(30 * pitch, t + 1.1);
+  const g = ctx.createGain();
+  const tail = 0.7 + power * 0.6;
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(Math.min(1.2, power * 0.95), t + 0.006);
+  g.gain.exponentialRampToValueAtTime(0.001, t + tail);
+  o.connect(g).connect(drive());
+  o.start(t);
+  o.stop(t + tail + 0.05);
+  // armonica per i piccoli altoparlanti
+  const o2 = ctx.createOscillator();
+  o2.type = 'triangle';
+  o2.frequency.setValueAtTime(120 * pitch, t);
+  o2.frequency.exponentialRampToValueAtTime(72 * pitch, t + 0.25);
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 110;
+  const g2 = ctx.createGain();
+  g2.gain.setValueAtTime(0, t);
+  g2.gain.linearRampToValueAtTime(power * 0.22, t + 0.006);
+  g2.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+  o2.connect(hp).connect(g2).connect(drive());
+  o2.start(t);
+  o2.stop(t + 0.45);
+  burst(0.08, 1100 * pitch, 1.1, 0.45 * power, 'lowpass', 0.4, false, when);
+  burst(1.2 + power * 0.8, 170, 0.7, 0.55 * power, 'lowpass', 0.5, true, when);
+}
+/** "Cl-tum": due colpi ravvicinati, il secondo più grave. */
+export function sCltum(power: number, pitch = 1) {
+  sHeavy(power, 0, pitch * 1.12);
+  sHeavy(power * 0.9, 0.17, pitch * 0.82);
+}
+// sabbie mobili: bordone sub e sabbia che scivola
+let quickGain: GainNode | null = null, quickSand: GainNode | null = null;
+export function quicksand(k: number) {
+  if (!ctx) return;
+  if (!quickGain) {
+    quickGain = ctx.createGain();
+    quickGain.gain.value = 0;
+    for (const f of [31, 46.5]) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      o.connect(quickGain);
+      o.start();
+    }
+    quickGain.connect(drive());
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 380;
+    bp.Q.value = 0.6;
+    quickSand = ctx.createGain();
+    quickSand.gain.value = 0;
+    loop(noiseBuf).connect(bp).connect(quickSand).connect(master);
+  }
+  quickGain.gain.setTargetAtTime(k * 0.55, ctx.currentTime, 0.25);
+  quickSand!.gain.setTargetAtTime(k * 0.3, ctx.currentTime, 0.25);
+}
+
 // ---------- musica: tamburi tribali generati, che salgono con la carica, la tempesta e le abbuffate ----------
 // Re frigio, 92 BPM: drone basso continuo, tamburo grave, tom, sonaglio, battito di mani e un ostinato pizzicato.
 const BPM = 92;

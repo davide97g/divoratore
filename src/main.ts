@@ -13,7 +13,7 @@ import { createTerrain, sandUniforms, CHUNK } from './terrain';
 import { createFx } from './fx';
 import { createWorm } from './worm';
 import { createPrey, INFO, type Ent } from './prey';
-import { findStart, heightAt, rockAt } from './world';
+import { findStart, heightAt, rockAt, setCave } from './world';
 import * as A from './audio';
 import * as S from './scores';
 import { createMissions, levelFor, perksFor, LEVELS, type Perks } from './fun';
@@ -90,6 +90,65 @@ sun.shadow.normalBias = 0.6;
   c.left = -150; c.right = 150; c.top = 150; c.bottom = -150; c.near = 10; c.far = 700;
 }
 scene.add(hemi, sun, sun.target);
+
+// ---------- caverna (stadio I) ----------
+// Arena rotonda nella roccia, lontana dal deserto di partenza. La volta è un anello a cupola con un'apertura in
+// mezzo: da lì scende l'unica luce (un faro dall'alto) e un fascio di pulviscolo.
+const CAVE = { x: -9000, z: 7000, r: 230, floor: 0 };
+const CEIL = 64, HOLE = 34;
+const sm01 = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * t * (3 - 2 * t); };
+/** Altezza della volta a distanza d dal centro. */
+const ceilY = (d: number) => CAVE.floor + CEIL + 8 - 34 * Math.pow(sm01((d - HOLE) / (CAVE.r - HOLE)), 1.4);
+const caveGroup = new THREE.Group();
+scene.add(caveGroup);
+{
+  const g = new THREE.RingGeometry(HOLE, CAVE.r + 90, 128, 24);
+  g.rotateX(Math.PI / 2);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i), d = Math.hypot(x, z), a = Math.atan2(z, x);
+    // bordo dell'apertura frastagliato, pancia della volta irregolare
+    const rough = Math.sin(a * 7 + d * 0.05) * 3 + Math.sin(a * 17 - d * 0.11) * 1.6 + Math.sin(d * 0.21) * 1.2;
+    const k = d < HOLE + 6 ? (HOLE + 6 - d) / 6 : 0;
+    p.setY(i, ceilY(d) + rough - k * 5);
+  }
+  g.computeVertexNormals();
+  const ceil = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x8a6c55, roughness: 1, side: THREE.DoubleSide }));
+  ceil.position.set(CAVE.x, 0, CAVE.z);
+  ceil.receiveShadow = true;
+  caveGroup.add(ceil);
+}
+// fascio di luce: cono additivo con strisce lente
+const shaftMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+  uniforms: { uTime: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: /* glsl */ `uniform float uTime; varying vec2 vUv;
+    void main(){ float st = .55 + .45 * sin(vUv.x * 62.8 + uTime * .35) * sin(vUv.x * 23. - uTime * .2);
+      float a = pow(vUv.y, 1.3) * .16 * st + .025 * vUv.y;
+      gl_FragColor = vec4(vec3(1., .93, .78) * a, 1.); }`,
+});
+{
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(HOLE * 0.92, HOLE * 1.55, CEIL + 14, 48, 1, true), shaftMat);
+  shaft.position.set(CAVE.x, CAVE.floor + (CEIL + 14) / 2 - 3, CAVE.z);
+  caveGroup.add(shaft);
+}
+const spot = new THREE.SpotLight(0xfff1dc, 9, 0, Math.atan((HOLE * 1.7) / (CEIL + 60)), 0.55, 0);
+spot.position.set(CAVE.x, CAVE.floor + CEIL + 60, CAVE.z);
+spot.target.position.set(CAVE.x, CAVE.floor, CAVE.z);
+spot.castShadow = true;
+spot.shadow.mapSize.set(1024, 1024);
+spot.shadow.camera.near = 20;
+spot.shadow.camera.far = 260;
+spot.shadow.bias = -0.0008;
+scene.add(spot, spot.target);
+// luce rimbalzata dalla sabbia illuminata: scalda pareti e volta
+const bounce = new THREE.PointLight(0xffcf98, 70, 0, 1);
+bounce.position.set(CAVE.x, CAVE.floor + 10, CAVE.z);
+scene.add(bounce);
+bounce.visible = false;
+caveGroup.visible = false;
+spot.visible = false;
 // riflessi per i metalli dei mezzi (senza, il metallo viene nero)
 const envTex = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 const composer = new EffectComposer(renderer);
@@ -215,6 +274,13 @@ let xp = 0, level = 1, perks: Perks = perksFor(1);
 let timeScale = 1, slowT = 0, goldenT = 80;
 let tut = localStorage.getItem('divoratore-tut') === '1' || BOT ? -1 : 0; // passo del tutorial, -1 = fatto
 let headK = 0;
+// stadi: 1 caverna (cucciolo), 2 deserto libero, 3 gigante delle sabbie mobili
+let stage = 2;
+const START_STAGE = Math.min(3, Math.max(1, Number(q.get('stage') || 1)));
+const CAVE_GOAL = 18, STAGE3_XP = 40;
+let caveEaten = 0, cltT = 0, quickWasOn = false;
+const sinkMap = new Map<Ent, number>();
+const STAGE_K = [0.4, 0.75, 1.15], STAGE_PITCH = [1.45, 1, 0.7];
 function applyPerks() {
   perks = perksFor(level);
   W.jumpK = perks.jump;
@@ -225,19 +291,87 @@ function vibrate(ms: number | number[]) {
   try { navigator.vibrate?.(ms); } catch { /* niente */ }
 }
 
-function resetGame() {
+/** Accende la caverna o il deserto (mondo, prede, luci) per lo stadio corrente. */
+function setupWorld() {
+  const inCave = stage === 1;
+  setCave(inCave ? CAVE : null);
+  prey.setArena(inCave ? CAVE : null);
+  prey.setDense(stage === 3 ? 1 : 0);
+  caveGroup.visible = spot.visible = bounce.visible = inCave;
+  sun.castShadow = !inCave;
+  terrain.reset();
+  W.quick.k = 0;
+  sinkMap.clear();
+}
+function resetGame(startStage = 1) {
   prey.clear();
-  const st = findStart();
+  stage = startStage;
+  caveEaten = q.has('grown') ? CAVE_GOAL : 0;
+  setupWorld();
+  worm.setStage(stage, true);
+  W.growK = stage === 1 ? Math.min(1, caveEaten / CAVE_GOAL) : 1;
+  const st = stage === 1 ? { x: CAVE.x + 70, z: CAVE.z + 20 } : findStart();
   worm.reset(st.x, st.z, Math.random() * 6.28);
+  if (stage === 1) dayT = 0.45;
   score = 0; hunger = 100; elapsed = 0; bestCombo = 0; eatenTotal = 0; harvesters = 0; combo = 0; breachPts = 0;
   xp = 0; level = 1; applyPerks(); missions.reset(); goldenT = q.has('golden') ? 3 : 80; timeScale = 1; slowT = 0;
   stormPhase = 'calm'; storm = 0; stormT = q.has('storm') ? 0 : 75 + Math.random() * 30;
   terrain.update(W.pos.x, W.pos.z, 0);
   camPos.set(W.pos.x - Math.sin(W.yaw) * 60, W.pos.y + 50, W.pos.z - Math.cos(W.yaw) * 60);
   // qualche preda vicina per cominciare subito
+  if (stage > 1) startPrey();
+}
+function startPrey() {
   prey.spawnHarvester(W.pos.x, W.pos.z, 120, 260);
   prey.spawnConvoy(W.pos.x, W.pos.z, 90, 180);
   prey.spawnWalkers(W.pos.x, W.pos.z, 70, 140);
+}
+function flash() {
+  const f = $('flash');
+  f.classList.remove('on');
+  void f.offsetWidth;
+  f.classList.add('on');
+}
+/** Stadio I -> II: il cucciolo esce dall'apertura della volta e si ritrova nel deserto. */
+function exitCave() {
+  flash();
+  A.sCltum(1.3, 1.1);
+  vibrate([80, 40, 200]);
+  stage = 2;
+  prey.clear();
+  setupWorld();
+  worm.setStage(2, true);
+  W.growK = 1;
+  const st = findStart();
+  const yaw = W.yaw;
+  worm.reset(st.x, st.z, yaw);
+  terrain.update(W.pos.x, W.pos.z, 0);
+  // esce dalla sabbia ancora in volo
+  W.pos.y = heightAt(W.pos.x, W.pos.z) + 2;
+  W.air = true;
+  W.vy = 26;
+  W.peak = W.pos.y;
+  camPos.set(W.pos.x - Math.sin(yaw) * 120, W.pos.y + 60, W.pos.z - Math.cos(yaw) * 120);
+  hunger = 100;
+  missions.reset();
+  goldenT = 80;
+  stormT = 75 + Math.random() * 30;
+  dayT = 0.36;
+  startPrey();
+  banner('Il deserto', 'sei libero · caccia le mietitrici');
+}
+/** Stadio II -> III: il Divoratore diventa gigante. */
+function becomeGiant() {
+  stage = 3;
+  worm.setStage(3);
+  prey.setDense(1);
+  flash();
+  A.sCltum(1.6, 0.6);
+  A.sHeavy(1.2, 0.5, 0.55);
+  shake = Math.max(shake, 2.2);
+  vibrate([100, 50, 100, 50, 260]);
+  slow(1.2);
+  banner('Il Divoratore gigante', 'tieni giù a lungo: sabbie mobili');
 }
 
 // ---------- input ----------
@@ -346,10 +480,11 @@ function start() {
   $('hud').hidden = false;
   $('radar').hidden = false;
   $('help').hidden = hasPad;
-  resetGame();
+  resetGame(START_STAGE);
   mode = 'play';
   canvas.focus();
-  banner('Il Divoratore', 'si sveglia');
+  if (stage === 1) banner('Il Divoratore', 'si sveglia nella caverna · mangia, cresci, esci nella luce');
+  else banner('Il Divoratore', 'si sveglia');
   if (tut === 0) setTimeout(() => tutorial(0), 1800);
 }
 $('play').addEventListener('click', start);
@@ -370,7 +505,7 @@ function win(reward: number, text: string) {
 const TUT = [
   { t: 'Tieni premuto', s: (hasPad ? 'IMMERGI' : 'Spazio') + ': il Divoratore scende in profondità' },
   { t: 'Lascia e mira!', s: 'risale con calma ed esce nel cerchio: più giù, più alto' },
-  { t: 'Le prede sono sul radar', s: 'il quadrato arancio è una mietitrice: mangiala' },
+  { t: 'Le prede sono sul radar', s: 'mangiale per crescere' },
 ];
 function tutorial(stepN: number) {
   if (tut < 0 || mode !== 'play') return;
@@ -463,6 +598,18 @@ function applyDay() {
   $('clock').textContent = nm;
   $('sunic').className = 'ic' + (nightK > 0.5 ? ' moon' : '');
   $('clockb').textContent = nightK > 0.5 ? 'punti ×1,5' : nm === 'Sole a picco' ? 'prede più lente' : '';
+  if (stage === 1) {
+    // dentro la roccia: buio caldo, l'unica luce scende dall'apertura
+    sun.intensity = 0.05;
+    hemi.intensity = 0.75;
+    fog.color.setHex(0x2e2016);
+    fog.near = 90;
+    fog.far = 900;
+    renderer.toneMappingExposure = 1.2;
+    $('clock').textContent = 'Caverna';
+    $('clockb').textContent = '';
+    $('sunic').className = 'ic moon';
+  }
 }
 
 function multiplier() {
@@ -504,7 +651,7 @@ function updateStorm(dt: number) {
 const hv = new THREE.Vector3();
 function tryEat() {
   if (!W.air || W.mouth < 0.45) return;
-  const reach = W.R * 1.3 * perks.reach;
+  const reach = W.R * (stage === 1 ? 1.9 : 1.3) * perks.reach;
   for (const e of [...prey.ents]) {
     if (e.state === 'gone' || e.state === 'eaten') continue;
     const inf = INFO[e.kind];
@@ -572,8 +719,14 @@ function eat(e: Ent, cy: number) {
   if (combo >= 2) A.sCombo(combo);
   pop(`+${fmt(pts)}${combo >= 2 ? `  ×${(1 + 0.5 * (combo - 1)).toLocaleString('it-IT')}` : ''}`, 'small');
   vibrate(e.kind === 'harvester' || e.kind === 'carrier' ? [60, 30, 140] : 30);
+  if (stage === 1) {
+    caveEaten++;
+    W.growK = Math.min(1, caveEaten / CAVE_GOAL);
+    if (caveEaten === CAVE_GOAL) banner('Sei cresciuto', 'emergi nel fascio di luce al centro');
+  }
   // livelli
   xp += inf.mass + (e.kind === 'walker' ? 0.25 : 0);
+  if (stage === 2 && xp >= STAGE3_XP) becomeGiant();
   const nl = levelFor(xp);
   if (nl > level) {
     level = nl;
@@ -582,9 +735,83 @@ function eat(e: Ent, cy: number) {
     A.sCombo(8);
   }
   // obiettivi
-  for (const m of missions.eat({ kind: e.kind, combo, night: nightK > 0.5, storm: storm > 0.6, golden: !!e.golden }, { peak: W.peak - heightAt(W.pos.x, W.pos.z), airCombo: combo })) win(m.def.reward, m.def.text(m.def.n));
+  if (stage > 1) for (const m of missions.eat({ kind: e.kind, combo, night: nightK > 0.5, storm: storm > 0.6, golden: !!e.golden }, { peak: W.peak - heightAt(W.pos.x, W.pos.z), airCombo: combo })) win(m.def.reward, m.def.text(m.def.n));
   if (tut === 2) tutorial(3);
   prey.remove(e);
+}
+
+// ---------- stadi: caverna, gigante ----------
+function stageStep(dt: number) {
+  if (stage === 1) {
+    shaftMat.uniforms.uTime.value = simT;
+    // pulviscolo nel fascio
+    if (Math.random() < 0.5) {
+      const a = Math.random() * Math.PI * 2, r = Math.random() * HOLE * 1.2;
+      fx.mote(CAVE.x + Math.cos(a) * r, CAVE.floor + 4 + Math.random() * CEIL, CAVE.z + Math.sin(a) * r);
+    }
+    // le prede restano dentro l'arena
+    for (const e of prey.ents) {
+      const dx = e.x - CAVE.x, dz = e.z - CAVE.z, d = Math.hypot(dx, dz), lim = CAVE.r - 50;
+      if (d > lim) { e.x = CAVE.x + (dx / d) * lim; e.z = CAVE.z + (dz / d) * lim; e.yaw = Math.atan2(-dx, -dz); }
+    }
+    // la volta: il cucciolo ci sbatte contro, tranne sotto l'apertura
+    const dC = Math.hypot(W.pos.x - CAVE.x, W.pos.z - CAVE.z);
+    if (W.air && mode === 'play') {
+      if (dC < HOLE - W.R * 0.3 && W.pos.y > CAVE.floor + CEIL - 2) exitCave();
+      else if (dC >= HOLE - W.R * 0.3 && W.pos.y > ceilY(dC) - W.R * 1.1 && W.vy > 0) {
+        W.vy = -Math.abs(W.vy) * 0.25;
+        W.pos.y = ceilY(dC) - W.R * 1.1;
+        shake = Math.max(shake, 1);
+        A.sRock();
+        A.sHeavy(0.5, 0, 1.3);
+        vibrate(60);
+        for (let i = 0; i < 10; i++) fx.dust(W.pos.x + (Math.random() - 0.5) * 20, W.pos.y + W.R, W.pos.z + (Math.random() - 0.5) * 20, 1.4, 0x7a5d46);
+        pop('LA VOLTA!', 'bad');
+      }
+    }
+  }
+  // stadio III: tieni giù a lungo e la sabbia sopra di te diventa un imbuto che inghiotte tutto
+  const Q = W.quick;
+  const want = stage === 3 && (mode === 'play' || mode === 'title') && !W.air && !W.rising && W.charge > 0.3 ? Math.min(1, 0.35 + (W.charge - 0.3) * 1.4) : 0;
+  Q.k += (want - Q.k) * Math.min(1, dt * (want > Q.k ? 0.7 : 1.4));
+  if (Q.k < 0.01) {
+    Q.k = 0;
+    Q.x = W.pos.x; Q.z = W.pos.z;
+    if (quickWasOn) { quickWasOn = false; combo = 0; sinkMap.clear(); }
+    A.quicksand(0);
+    return;
+  }
+  quickWasOn = true;
+  Q.x += (W.pos.x - Q.x) * Math.min(1, dt * 1.2);
+  Q.z += (W.pos.z - Q.z) * Math.min(1, dt * 1.2);
+  Q.r = 70 + 70 * W.charge;
+  fx.vortex(Q.x, Q.z, Q.r, Q.k);
+  A.quicksand(Q.k);
+  shake = Math.max(shake, Q.k * 0.3);
+  for (const e of [...prey.ents]) {
+    if (e.kind === 'carrier' || e.kind === 'drone' || e.state === 'lift' || e.state === 'gone' || e.state === 'eaten') continue;
+    const dx = Q.x - e.x, dz = Q.z - e.z, d = Math.hypot(dx, dz);
+    if (d > Q.r * 1.05 || d < 1e-3) continue;
+    if (e.state === 'idle') prey.alert(e);
+    const near = 1 - d / Q.r;
+    const pull = (5 + 26 * Q.k * near) * dt;
+    // scivola verso il centro girando
+    e.x += (dx / d) * pull + (-dz / d) * pull * 0.6;
+    e.z += (dz / d) * pull + (dx / d) * pull * 0.6;
+    const sink = (sinkMap.get(e) ?? 0) + dt * Q.k * (0.4 + near * 3);
+    sinkMap.set(e, sink);
+    e.y = heightAt(e.x, e.z) - 22 * Q.k * Math.exp(-(d * d) / (Q.r * Q.r * 0.18)) - sink;
+    e.g.position.set(e.x, e.y, e.z);
+    if (d < Q.r * 0.16 || sink > 7) {
+      sinkMap.delete(e);
+      if (mode === 'play') {
+        fx.sandBurst(e.x, e.z, 0.6);
+        A.sHeavy(0.35, 0, 0.8);
+        eat(e, e.y);
+        if (combo === 1) pop('INGHIOTTITO DAL BASSO!', 'spice');
+      } else prey.remove(e);
+    }
+  }
 }
 
 // ---------- camera ----------
@@ -597,8 +824,8 @@ function updateCamera(dt: number, t: number) {
   const bx_ = Math.sin(W.yaw - camSide), bz_ = Math.cos(W.yaw - camSide);
   const g = heightAt(W.pos.x, W.pos.z);
   const portrait = camera.aspect < 0.8;
-  const big = W.R / 9;
-  let dist = (portrait ? 150 : 124) * (0.85 + 0.15 * big), height = (portrait ? 70 : 52) * (0.9 + 0.1 * big);
+  const big = Math.pow(W.R / 9, 0.72);
+  let dist = (portrait ? 150 : 124) * big, height = (portrait ? 70 : 52) * big;
   const up_ = Math.max(0, W.pos.y - g);
   if (W.air) { dist += 20 + up_ * 0.45; height += up_ * 0.35; }
   // giù in profondità la camera si alza un po': si vede dove andrai a uscire
@@ -611,6 +838,11 @@ function updateCamera(dt: number, t: number) {
   // mai sotto il terreno
   const gc = heightAt(tmpV.x, tmpV.z);
   tmpV.y = Math.max(tmpV.y, gc + 6);
+  if (stage === 1 && mode !== 'title') {
+    const dx = tmpV.x - CAVE.x, dz = tmpV.z - CAVE.z, d = Math.hypot(dx, dz), lim = CAVE.r - 55;
+    if (d > lim) { tmpV.x = CAVE.x + (dx / d) * lim; tmpV.z = CAVE.z + (dz / d) * lim; }
+    tmpV.y = Math.min(Math.max(tmpV.y, heightAt(tmpV.x, tmpV.z) + 6), ceilY(Math.min(d, lim)) - 7);
+  }
   if (mode === 'title') {
     const a = t * 0.08;
     tmpV.set(W.pos.x + Math.sin(a) * 170, g + 70, W.pos.z + Math.cos(a) * 170);
@@ -618,6 +850,11 @@ function updateCamera(dt: number, t: number) {
   }
   const k = 1 - Math.exp(-dt * (W.air ? 3.5 : 5));
   camPos.lerp(tmpV, k);
+  // mai dentro il corpo: se un anello fuori dalla sabbia è troppo vicino, la camera si sposta via
+  worm.exposed(2, (x, y, z, r) => {
+    const dx = camPos.x - x, dy = camPos.y - y, dz = camPos.z - z, d = Math.hypot(dx, dy, dz), need = r * 1.8 + 10;
+    if (d < need && d > 1e-3) { const f = (need - d) / d; camPos.x += dx * f; camPos.y += dy * f; camPos.z += dz * f; }
+  });
   const lookY = W.air ? W.pos.y * 0.6 + g * 0.4 + 6 : g + 6;
   const ahead = W.aimOn ? 16 + Math.hypot(W.aim.x - W.pos.x, W.aim.z - W.pos.z) * 0.4 : 24;
   tmpV.set(W.pos.x + fx_ * ahead, lookY, W.pos.z + fz_ * ahead);
@@ -718,6 +955,21 @@ function prof(name: string, t0: number) {
   profSum[name] = (profSum[name] ?? 0) + d;
 }
 function botInput(): { steer: number; hold: boolean } {
+  if (stage === 1 && W.growK >= 1) {
+    // cresciuto: punta al centro della caverna, scende fino in fondo e rilascia quando il balzo cade sotto l'apertura
+    const ang = Math.atan2(CAVE.x - W.pos.x, CAVE.z - W.pos.z);
+    let d = ang - W.yaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    const dist = Math.hypot(CAVE.x - W.pos.x, CAVE.z - W.pos.z);
+    if (!W.air && !W.rising) {
+      // rincorsa: allontanati, poi gira verso il centro e scendi in fondo
+      if (!botHold && dist < 150) return { steer: THREE.MathUtils.clamp(-(Math.atan2(Math.sin(ang + Math.PI - W.yaw), Math.cos(ang + Math.PI - W.yaw))) * 2.5, -1, 1), hold: false };
+      if (dist >= 150 && Math.abs(d) < 0.3) botHold = true;
+      if (botHold && W.aimOn && W.charge > 0.9 && Math.hypot(W.aim.x - CAVE.x, W.aim.z - CAVE.z) < 14) botHold = false;
+      if (dist < 25) botHold = false;
+    } else botHold = false;
+    return { steer: THREE.MathUtils.clamp(-d * 2.5, -1, 1), hold: botHold };
+  }
   let best: Ent | null = null, bd = 1e9;
   for (const e of prey.ents) {
     if (e.kind === 'carrier' || e.kind === 'thumper' || e.state === 'safe') continue;
@@ -769,10 +1021,10 @@ function frame(now: number) {
 function step(dt: number) {
   simT += dt;
   sandUniforms.uTime.value = simT;
-  dayT = (dayT + dt / DAY_LEN) % 1;
+  if (stage > 1 || mode !== 'play') dayT = (dayT + dt / DAY_LEN) % 1;
   if (mode === 'play') {
     elapsed += dt;
-    updateStorm(dt);
+    if (stage > 1) updateStorm(dt);
   }
   { const _t = performance.now();
   applyDay();
@@ -798,17 +1050,20 @@ function step(dt: number) {
     const p = (0.8 + ev.breach * 1.3) * (W.R / 9);
     fx.sandBurst(W.pos.x, W.pos.z, p, W.inSpice);
     A.sBreach(p);
+    A.sCltum((0.55 + ev.breach * 0.8) * STAGE_K[stage - 1], STAGE_PITCH[stage - 1]);
     shake = Math.max(shake, 0.5 + ev.breach);
     fovKick = 6 + ev.breach * 8;
     worm.crater(W.pos.x, W.pos.z, p);
-    vibrate(40 + Math.round(ev.breach * 60));
+    vibrate([50 + Math.round(ev.breach * 60), 40, 80 + Math.round(ev.breach * 140)]);
     if (tut === 0 || tut === 1) tutorial(2);
   }
   if (ev.dive !== undefined) {
     fx.sandBurst(W.pos.x, W.pos.z, ev.dive * 0.9 * (W.R / 9), W.inSpice);
     A.sDive(ev.dive);
+    A.sHeavy(ev.dive * 0.75 * STAGE_K[stage - 1], 0, STAGE_PITCH[stage - 1]);
+    vibrate(Math.round(40 + ev.dive * 60));
     worm.crater(W.pos.x, W.pos.z, ev.dive * 0.8);
-    if (mode === 'play') for (const m of missions.value({ peak: W.peak - heightAt(W.pos.x, W.pos.z), airCombo: combo })) win(m.def.reward, m.def.text(m.def.n));
+    if (mode === 'play' && stage > 1) for (const m of missions.value({ peak: W.peak - heightAt(W.pos.x, W.pos.z), airCombo: combo })) win(m.def.reward, m.def.text(m.def.n));
     shake = Math.max(shake, 0.4 * ev.dive);
     if (combo >= 2 && mode === 'play') {
       const words = ['', '', 'BOCCONE DOPPIO', 'BOCCONE TRIPLO', 'ABBUFFATA', 'BANCHETTO', 'CARESTIA PER LORO'];
@@ -818,6 +1073,7 @@ function step(dt: number) {
   }
   if (ev.rock || ev.landRock) {
     A.sRock();
+    A.sHeavy(0.7 * STAGE_K[stage - 1], 0, STAGE_PITCH[stage - 1]);
     shake = Math.max(shake, 1.2);
     if (mode === 'play') {
       hunger -= 8;
@@ -834,7 +1090,7 @@ function step(dt: number) {
   if (mode === 'play') {
     tryEat();
     if (tut === 0 && W.charge > 0.35) tutorial(1);
-    missions.tick(dt);
+    if (stage > 1) missions.tick(dt);
     // cariche soniche: passarci vicino sotto la sabbia le fa scoppiare
     for (const e of [...prey.ents]) {
       if (e.kind !== 'mine' || W.air) continue;
@@ -853,12 +1109,12 @@ function step(dt: number) {
       }
     }
     // mietitrice d'oro
-    goldenT -= dt;
+    if (stage > 1) goldenT -= dt;
     if (goldenT <= 0) {
       goldenT = 100 + Math.random() * 40;
       if (prey.spawnGolden(W.pos.x, W.pos.z)) { banner("Mietitrice d'oro!", 'punti ×3 · scortata dai cacciatori'); A.sSiren(1); }
     }
-    const decay = Math.min(3, 1.15 + elapsed * 0.005) * (1 - W.inSpice * 0.6) * perks.hunger * (q.has('starve') ? 20 : 1);
+    const decay = (stage === 1 ? 0.7 : 1) * Math.min(3, 1.15 + elapsed * 0.005) * (1 - W.inSpice * 0.6) * perks.hunger * (q.has('starve') ? 20 : 1);
     hunger -= decay * dt;
     if (W.inSpice > 0.5 && !W.air) hunger = Math.min(100, hunger + dt * 0.6);
     if (hunger <= 0) { hunger = 0; gameOver('Il Divoratore muore di fame e torna a dormire'); }
@@ -873,6 +1129,7 @@ function step(dt: number) {
   { const _t = performance.now();
   prey.update(dt, W.pos.x, W.pos.z, mode === 'play' || mode === 'title' ? noiseRadius() : 0, storm, simT, mode === 'play' ? elapsed : 30);
   prof('prey', _t); }
+  stageStep(dt);
 
   // suoni del mondo: mietitrice più vicina, sirene, battitori
   let nearH = 1e9;
@@ -897,6 +1154,17 @@ function step(dt: number) {
   fx.update(dt);
   prof('fx', _t); }
   headK = worm.updateBumps(dt, W.speed * dt);
+  // il passo del leviatano: un "cl-tum" pesante, più fitto quando corre, più grave quando è grande
+  if (!W.air && (mode === 'play' || mode === 'title') && headK > 0.3) {
+    cltT -= dt * (0.6 + W.speed / 40);
+    if (cltT <= 0) {
+      cltT = 1.5;
+      const k = STAGE_K[stage - 1] * headK * (mode === 'title' ? 0.5 : 1);
+      A.sCltum(0.32 * k, STAGE_PITCH[stage - 1]);
+      shake = Math.max(shake, 0.18 * k);
+      if (stage === 3 && mode === 'play') vibrate([25, 150, 35]);
+    }
+  }
   worm.fillTrail(sandUniforms.uTrail.value, headK);
   if (!W.air && (mode === 'play' || mode === 'title')) shake = Math.max(shake, W.charge * 0.35 * headK);
   A.musicIntensity(mode === 'play' ? 0.3 + W.charge * 0.35 + storm * 0.25 + Math.min(0.3, combo * 0.1) + (hunger < 25 ? 0.2 : 0) : 0.15);
@@ -922,10 +1190,12 @@ function step(dt: number) {
   // HUD
   if (mode === 'play' || mode === 'dying') {
     $('pts').textContent = fmt(score);
-    $('lvl').textContent = `Lv ${level}`;
+    $('lvl').textContent = `Lv ${level} · ${['I', 'II', 'III'][stage - 1]}`;
     const nx = LEVELS[level]?.xp, cur = LEVELS[level - 1].xp;
     $('xpbar').style.width = nx ? `${((xp - cur) / (nx - cur)) * 100}%` : '100%';
-    const mh = missions.active.map((m) => `<div class="mis${m.done ? ' done' : ''}"><div class="mt">${m.def.text(m.def.n)}</div><div class="mr">${m.done ? 'fatto! +' + fmt(m.def.reward) : `${Math.min(m.got, m.def.n)} / ${m.def.n}`}</div></div>`).join('');
+    const mh = stage === 1
+      ? `<div class="mis${W.growK >= 1 ? ' done' : ''}"><div class="mt">${W.growK >= 1 ? 'Emergi nel fascio di luce' : 'Mangia per crescere'}</div><div class="mr">${W.growK >= 1 ? 'salta dal profondo, al centro' : `${caveEaten} / ${CAVE_GOAL}`}</div></div>`
+      : missions.active.map((m) => `<div class="mis${m.done ? ' done' : ''}"><div class="mt">${m.def.text(m.def.n)}</div><div class="mr">${m.done ? 'fatto! +' + fmt(m.def.reward) : `${Math.min(m.got, m.def.n)} / ${m.def.n}`}</div></div>`).join('');
     if ($('missions').innerHTML !== mh) $('missions').innerHTML = mh;
     $('best').textContent = `record ${fmt(Math.max(best, score))}`;
     $('hbar').style.width = `${hunger}%`;
@@ -959,7 +1229,7 @@ function step(dt: number) {
   renderer.compile(scene, camera);
   W.mouth = 0;
 }
-resetGame();
+resetGame(2);
 applyDay();
 // costruisce tutto il terreno visibile prima del primo frame
 terrain.update(W.pos.x, W.pos.z, 0);
@@ -973,7 +1243,7 @@ requestAnimationFrame(frame);
 
 // accesso per i test headless
 (window as unknown as { dv: unknown }).dv = {
-  get state() { return { cam: [camera.position.x, camera.position.y, camera.position.z, camLook.x, camLook.y, camLook.z].map(Math.round), g: Math.round(heightAt(W.pos.x, W.pos.z)), vy: W.vy, mode, score, hunger, elapsed, eaten: eatenTotal, harvesters, combo: bestCombo, worm: { mouth: W.mouth, above: W.pos.y - heightAt(W.pos.x, W.pos.z), x: W.pos.x, y: W.pos.y, z: W.pos.z, air: W.air, R: W.R, seg: W.segCount }, prey: prey.ents.length, storm, dayT }; },
+  get state() { return { cam: [camera.position.x, camera.position.y, camera.position.z, camLook.x, camLook.y, camLook.z].map(Math.round), g: Math.round(heightAt(W.pos.x, W.pos.z)), vy: W.vy, mode, score, hunger, elapsed, eaten: eatenTotal, harvesters, combo: bestCombo, worm: { mouth: W.mouth, above: W.pos.y - heightAt(W.pos.x, W.pos.z), x: W.pos.x, y: W.pos.y, z: W.pos.z, air: W.air, R: W.R, seg: W.segCount }, prey: prey.ents.length, storm, dayT, stage, caveEaten, xp, quick: W.quick.k }; },
   setTime(t: number) { dayT = t; },
   log: dbgLog,
   prof: { max: profMax, sum: profSum },

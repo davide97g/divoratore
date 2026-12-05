@@ -289,6 +289,13 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
     return e;
   }
 
+  let arena: { x: number; z: number; r: number } | null = null;
+  let dense = 0;
+  /** Caverna: le prede nascono e restano dentro l'arena. */
+  function setArena(a: { x: number; z: number; r: number } | null) { arena = a; }
+  /** Stadio gigante: più prede attorno. */
+  function setDense(d: number) { dense = d; }
+
   function randomRing(cx: number, cz: number, r0: number, r1: number, ok: (x: number, z: number) => boolean) {
     for (let i = 0; i < 60; i++) {
       const a = Math.random() * Math.PI * 2, r = r0 + Math.random() * (r1 - r0);
@@ -304,11 +311,11 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
     const h = buildHarvester();
     add('harvester', h.g, p.x, p.z, Math.random() * 6.28, { lamps: h.lamps, lights: h.lights, speed: 2.5, home: p });
   }
-  function spawnConvoy(cx: number, cz: number, r0 = 200, r1 = 600) {
+  function spawnConvoy(cx: number, cz: number, r0 = 200, r1 = 600, size = 0) {
     const p = randomRing(cx, cz, r0, r1, (x, z) => rockAt(x, z) === 0);
     if (!p) return;
     const yaw = Math.random() * 6.28;
-    const n = 3 + Math.floor(Math.random() * 3);
+    const n = size || 3 + Math.floor(Math.random() * 3);
     const group: Ent[] = [];
     let leader: Ent | undefined;
     for (let i = 0; i < n; i++) {
@@ -436,11 +443,26 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
     let spawned = false;
     const once = (f: () => void) => { if (!spawned) { spawned = true; f(); } };
     const count = (k: Kind) => ents.reduce((n, e) => n + (e.kind === k && e.state !== 'gone' ? 1 : 0), 0);
-    if (count('harvester') < 3) once(() => spawnHarvester(wx, wz));
-    if (ents.filter((e) => e.kind === 'truck' && !e.leader).length < 2) once(() => spawnConvoy(wx, wz));
-    if (ents.filter((e) => e.kind === 'walker').length < 14) once(() => spawnWalkers(wx, wz));
-    if (elapsed > 45 && count('drone') < 2 + Math.min(2, Math.floor(elapsed / 120))) once(() => spawnDrone(wx, wz));
-    if (elapsed > 50 && count('hunter') < Math.min(4, 1 + Math.floor((elapsed - 50) / 80))) once(() => spawnHunter(wx, wz));
+    if (arena) {
+      // caverna: pellegrini e qualche piccolo convoglio, dentro l'arena e non addosso al verme
+      const a = arena;
+      const inside = (r0: number) => {
+        for (let i = 0; i < 30; i++) {
+          const ang = Math.random() * Math.PI * 2, r = r0 + Math.random() * (a.r - 60 - r0);
+          const x = a.x + Math.cos(ang) * r, z = a.z + Math.sin(ang) * r;
+          if (Math.hypot(x - wx, z - wz) > 50) return { x, z };
+        }
+        return null;
+      };
+      if (ents.filter((e) => e.kind === 'walker').length < 22) once(() => { const p = inside(10); if (p) spawnWalkers(p.x, p.z, 0, 1); });
+      if (ents.filter((e) => e.kind === 'truck' && !e.leader).length < 2) once(() => { const p = inside(20); if (p) spawnConvoy(p.x, p.z, 0, 1, 2); });
+    } else {
+    if (count('harvester') < 3 + dense * 2) once(() => spawnHarvester(wx, wz));
+    if (ents.filter((e) => e.kind === 'truck' && !e.leader).length < 2 + dense) once(() => spawnConvoy(wx, wz));
+    if (ents.filter((e) => e.kind === 'walker').length < 14 + dense * 8) once(() => spawnWalkers(wx, wz));
+    }
+    if (!arena && elapsed > 45 && count('drone') < 2 + Math.min(2, Math.floor(elapsed / 120))) once(() => spawnDrone(wx, wz));
+    if (!arena && elapsed > 50 && count('hunter') < Math.min(4, 1 + Math.floor((elapsed - 50) / 80))) once(() => spawnHunter(wx, wz));
 
     for (let i = ents.length - 1; i >= 0; i--) {
       const e = ents[i];
@@ -663,6 +685,6 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
     for (const e of [...ents]) remove(e);
   }
 
-  return { ents, update, remove, alert, setNight, clear, spawnHarvester, spawnConvoy, spawnWalkers, spawnGolden, spawnHunter, prewarm };
+  return { ents, update, remove, alert, setNight, clear, setArena, setDense, spawnHarvester, spawnConvoy, spawnWalkers, spawnGolden, spawnHunter, prewarm };
 }
 export type Prey = ReturnType<typeof createPrey>;

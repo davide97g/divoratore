@@ -91,6 +91,23 @@ export function createFx(scene: THREE.Scene) {
     }
   }
 
+  /** Sabbie mobili: sabbia che gira e scivola verso il centro dell'imbuto. */
+  function vortex(cx: number, cz: number, r: number, k: number) {
+    const n = Math.random() < k * 4 ? Math.ceil(k * 4) : 0;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, rr = r * (0.3 + Math.random() * 0.8);
+      const x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr;
+      const sp = 10 + 14 * k;
+      spawn(x, heightAt(x, z) + 1, z, -Math.sin(a) * sp - Math.cos(a) * 5, rnd(1, 4) * k, Math.cos(a) * sp - Math.sin(a) * 5, {
+        life: rnd(1.2, 2.4), size0: 3, size1: rnd(10, 22), color: SAND[(Math.random() * 4) | 0], alpha: 0.55, drag: 0.5, grav: 3,
+      });
+    }
+  }
+  /** Pulviscolo nel fascio di luce della caverna. */
+  function mote(x: number, y: number, z: number) {
+    spawn(x, y, z, rnd(-0.4, 0.4), rnd(-0.3, 0.1), rnd(-0.4, 0.4), { life: rnd(4, 7), size0: 0.6, size1: 1.2, color: 0xfff1d6, alpha: 0.8, drag: 0.1, grav: 0, glow: true });
+  }
+
   /** Sabbia che cola dal corpo del verme fuori dalla duna. */
   function pour(x: number, y: number, z: number, r: number) {
     const a = Math.random() * Math.PI * 2;
@@ -163,6 +180,6 @@ export function createFx(scene: THREE.Scene) {
     mat.uniforms.fogFar.value = f.far;
   }
 
-  return { sandBurst, spray, dust, spiceCloud, explosion, storm, update, setFog, material: mat, pour };
+  return { sandBurst, spray, dust, spiceCloud, explosion, storm, update, setFog, material: mat, pour, vortex, mote };
 }
 export type Fx = ReturnType<typeof createFx>;

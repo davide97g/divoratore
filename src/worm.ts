@@ -7,8 +7,14 @@ import * as THREE from 'three';
 import { heightAt, rockAt, spiceAt } from './world';
 
 const MAX_SEG = 150;
-const R0 = 9, RMAX = 14, SEG0 = 44;
-const DMAX = 70; // metri di immersione in più rispetto alla crociera
+// tre stadi: cucciolo nella caverna, libero nel deserto, gigante delle sabbie mobili
+export const STAGES = [
+  { R0: 4, RMAX: 6, SEG0: 26, MAXSEG: 70, DMAX: 30, jumpBase: 6, jumpMax: 62, speed: 17 },
+  { R0: 9, RMAX: 14, SEG0: 44, MAXSEG: 150, DMAX: 70, jumpBase: 7, jumpMax: 85, speed: 26 },
+  { R0: 20, RMAX: 26, SEG0: 70, MAXSEG: 150, DMAX: 110, jumpBase: 10, jumpMax: 110, speed: 36 },
+];
+let st = STAGES[1];
+let DMAX = st.DMAX; // metri di immersione in più rispetto alla crociera
 const GRAV = 24;
 const STEP = 1.2; // metri fra i punti della scia
 
@@ -298,8 +304,13 @@ export function createWorm(scene: THREE.Scene) {
     power: 0,
     stun: 0,
     mouth: 0,
-    R: R0,
-    segCount: SEG0,
+    R: st.R0,
+    segCount: st.SEG0,
+    /** raggio verso cui cresce (cambio di stadio: si gonfia piano) */
+    Rt: st.R0,
+    stage: 2,
+    /** stadio I: quanto in alto può saltare in più (cresce mangiando, 0..1) */
+    growK: 1,
     airTime: 0,
     peak: 0,
     depth: 0,
@@ -313,6 +324,8 @@ export function createWorm(scene: THREE.Scene) {
     aimT: 0,
     /** test: bocca bloccata a questo valore (-1 = libera) */
     mouthLock: -1,
+    /** stadio III: sabbie mobili sopra la testa (k 0..1, centro, raggio) */
+    quick: { k: 0, x: 0, z: 0, r: 80 },
   };
   const cruise = () => s.R * 1.3 + 3;
   const riseV = (p: number) => 18 + p * 14;
@@ -325,13 +338,13 @@ export function createWorm(scene: THREE.Scene) {
   const segPos = new Float32Array(MAX_SEG * 4);
 
   function reset(x: number, z: number, yaw: number) {
-    s.R = R0;
-    s.segCount = SEG0;
+    s.R = s.Rt = st.R0;
+    s.segCount = st.SEG0;
     s.pos.set(x, heightAt(x, z) - cruise(), z);
     s.yaw = yaw;
     s.dir.set(Math.sin(yaw), 0, Math.cos(yaw));
     headDir.copy(s.dir);
-    s.speed = 26;
+    s.speed = st.speed;
     s.vy = s.uvy = 0;
     s.air = s.rising = false;
     s.charge = s.dive = s.holdT = s.power = 0;
@@ -339,7 +352,7 @@ export function createWorm(scene: THREE.Scene) {
     s.aimOn = false;
     px.length = py.length = pz.length = 0;
     bumps.length = 0;
-    const n = Math.ceil((MAX_SEG * RMAX * 0.62) / STEP) + 40;
+    const n = Math.ceil((st.MAXSEG * st.RMAX * 0.62) / STEP) + 40;
     for (let i = 1; i <= n; i++) {
       const bx = x - Math.sin(yaw) * i * STEP, bz = z - Math.cos(yaw) * i * STEP;
       px.push(bx); py.push(heightAt(bx, bz) - cruise() - 2); pz.push(bz);
@@ -352,7 +365,7 @@ export function createWorm(scene: THREE.Scene) {
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
     const p = s.rising ? s.power : powerAt(heightAt(s.pos.x, s.pos.z) - s.pos.y);
     const rv = riseV(p);
-    const sp = s.rising ? s.speed : (s.speed + (26 + p * 16) * s.speedK) / 2;
+    const sp = s.rising ? s.speed : (s.speed + (st.speed + p * st.speed * 0.6) * s.speedK) / 2;
     let t = Math.max(0, heightAt(s.pos.x, s.pos.z) - s.R * 0.3 - s.pos.y) / rv;
     for (let k = 0; k < 2; k++) {
       const x = s.pos.x + fx * sp * t, z = s.pos.z + fz * sp * t;
@@ -371,6 +384,7 @@ export function createWorm(scene: THREE.Scene) {
     const g = heightAt(s.pos.x, s.pos.z);
     s.inSpice = spiceAt(s.pos.x, s.pos.z);
     if (s.stun > 0) s.stun -= dt;
+    s.R += (s.Rt - s.R) * Math.min(1, dt * 0.8);
     const turn = (s.air ? 0.5 : s.rising ? 0.7 : 1.3) * (s.stun > 0 ? 0.3 : 1);
     s.yaw -= steer * turn * dt;
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
@@ -406,7 +420,7 @@ export function createWorm(scene: THREE.Scene) {
         s.pos.y += s.uvy * dt;
         s.charge = THREE.MathUtils.clamp((g - s.pos.y - cruise()) / DMAX, 0, 1);
       }
-      const target = (s.rising ? 26 + s.power * 16 : 26 - s.dive * 6 + s.inSpice * 4) * s.speedK * (s.stun > 0 ? 0.35 : 1);
+      const target = (s.rising ? st.speed * (1 + s.power * 0.6) : st.speed * (1 - s.dive * 0.25) + s.inSpice * 4) * s.speedK * (s.stun > 0 ? 0.35 : 1);
       s.speed += (target - s.speed) * Math.min(1, dt * 2);
       // roccia davanti: il verme sbatte e rimbalza
       const ax = s.pos.x + fx * (s.R * 1.2 + 4), az = s.pos.z + fz * (s.R * 1.2 + 4);
@@ -427,7 +441,7 @@ export function createWorm(scene: THREE.Scene) {
       if (s.rising && s.pos.y >= g2 - s.R * 0.3) {
         // balzo: più era giù, più sale; un crinale sotto la testa aiuta un po'
         const slope = (heightAt(s.pos.x + fx * 10, s.pos.z + fz * 10) - g2) / 10;
-        const h = 7 + s.power * 85 + Math.min(0.6, Math.max(0, slope)) * 12;
+        const h = st.jumpBase + s.power * st.jumpMax * (st === STAGES[0] ? 0.55 + 0.45 * s.growK : 1) + Math.min(0.6, Math.max(0, slope)) * 12;
         s.vy = Math.sqrt(2 * GRAV * h) * s.jumpK;
         s.air = true;
         s.rising = false;
@@ -507,6 +521,13 @@ export function createWorm(scene: THREE.Scene) {
       }
       const t_ = l > 1e-4 ? Math.min(1, (dist - acc) / l) : 0;
       v.set(x0 + (x1 - x0) * t_, y0 + (y1 - y0) * t_, z0 + (z1 - z0) * t_);
+      // sotto le sabbie mobili l'imbuto abbassa la sabbia: il corpo sommerso scende con lei (non deve affiorare)
+      if (s.quick.k > 0.02 && !s.air) {
+        const q = s.quick, dq2 = (v.x - q.x) ** 2 + (v.z - q.z) ** 2;
+        const sinkQ = 22 * q.k * Math.exp(-dq2 / (q.r * q.r * 0.1764)) + 6 * q.k * Math.exp(-dq2 / (q.r * q.r * 0.64));
+        const top = heightAt(v.x, v.z) - sinkQ - s.R * 1.2;
+        if (v.y > top) v.y = top;
+      }
       if (l > 1e-4) d3.set(x0 - x1, y0 - y1, z0 - z1).normalize();
       else d3.copy(s.dir);
       const t = i / n;
@@ -587,7 +608,15 @@ export function createWorm(scene: THREE.Scene) {
   function fillTrail(out: THREE.Vector4[], headK: number) {
     let n = 0;
     const sk = s.R / 7;
-    if (headK > 0.02 && !s.air) {
+    const qk = s.quick.k;
+    if (qk > 0.02) {
+      // imbuto: fondo che sprofonda e un orlo appena rialzato
+      const q = s.quick;
+      out[n++].set(q.x, q.z, q.r * 0.42, -22 * qk);
+      out[n++].set(q.x, q.z, q.r * 0.8, -6 * qk);
+      out[n++].set(q.x, q.z, q.r * 1.15, 2.5 * qk);
+    }
+    if (headK > 0.02 && !s.air && qk < 0.3) {
       // in risalita la sabbia si gonfia sempre di più sopra la testa
       const near = s.rising ? THREE.MathUtils.clamp(1 - (heightAt(s.pos.x, s.pos.z) - s.pos.y) / (s.R * 5), 0, 1) : 0;
       out[n++].set(s.pos.x + s.dir.x * s.R, s.pos.z + s.dir.z * s.R, s.R * (2 + near * 0.8), (4 + near * (3 + 4 * s.power)) * Math.max(headK, near) * sk);
@@ -604,10 +633,29 @@ export function createWorm(scene: THREE.Scene) {
 
   /** Allunga il verme (mangiare fa crescere). */
   function grow(mass: number) {
-    s.segCount = Math.min(MAX_SEG, s.segCount + mass);
-    s.R = Math.min(RMAX, R0 + (s.segCount - SEG0) * 0.05);
+    s.segCount = Math.min(st.MAXSEG, s.segCount + mass);
+    s.Rt = Math.min(st.RMAX, st.R0 + (s.segCount - st.SEG0) * (st.RMAX - st.R0) / (st.MAXSEG - st.SEG0) * 2);
+  }
+  /** Passa a uno stadio (1..3): il corpo si allunga e il raggio cresce piano verso quello nuovo. */
+  function setStage(stageN: number, instant = false) {
+    st = STAGES[stageN - 1];
+    DMAX = st.DMAX;
+    s.stage = stageN;
+    s.segCount = Math.max(s.segCount, st.SEG0);
+    s.Rt = Math.max(st.R0, Math.min(st.RMAX, s.Rt));
+    if (instant || s.R > st.RMAX) s.R = s.Rt;
+    // allunga la scia dritta dietro la coda, così il corpo più lungo ha dove stare
+    const need = Math.ceil((s.segCount * st.RMAX * 0.62 + st.RMAX * 3) / STEP) + 30;
+    let n = px.length;
+    if (n >= 2) {
+      const dx = px[n - 1] - px[n - 2], dz = pz[n - 1] - pz[n - 2], l = Math.hypot(dx, dz) || 1;
+      while (px.length < need) {
+        n = px.length;
+        px.push(px[n - 1] + (dx / l) * STEP); pz.push(pz[n - 1] + (dz / l) * STEP); py.push(py[n - 1]);
+      }
+    }
   }
 
-  return { s, reset, update, grow, head, segs, updateBumps, crater, fillTrail, exposed, cruise };
+  return { s, reset, update, grow, setStage, head, segs, updateBumps, crater, fillTrail, exposed, cruise };
 }
 export type Worm = ReturnType<typeof createWorm>;

@@ -220,5 +220,12 @@ export function createTerrain(scene: THREE.Scene, radius: number) {
       }
   }
 
-  return { update, material: mat };
+  /** Butta via tutti i riquadri (il mondo è cambiato: caverna <-> deserto). */
+  function reset() {
+    job = null;
+    for (const [, c] of chunks) { scene.remove(c.mesh); c.mesh.geometry.dispose(); }
+    chunks.clear();
+  }
+
+  return { update, reset, material: mat };
 }

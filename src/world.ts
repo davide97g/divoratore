@@ -35,8 +35,21 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
+// ---------- caverna (stadio I) ----------
+// Un'arena rotonda scavata nella roccia: fondo di sabbia quasi piatto, pareti ripide di roccia tutt'attorno.
+// La volta (con l'apertura in mezzo) è una mesh a parte, in main.
+export type Cave = { x: number; z: number; r: number; floor: number };
+export let cave: Cave | null = null;
+export function setCave(c: Cave | null) { cave = c; }
+const caveDist = (x: number, z: number) => (cave ? Math.hypot(x - cave.x, z - cave.z) : 1e9);
+
 /** 1 = roccia piena (il verme non ci passa), 0 = sabbia. */
 export function rockAt(x: number, z: number): number {
+  if (cave) {
+    const d = caveDist(x, z);
+    const wob = (noise(x * 0.02, z * 0.02) - 0.5) * 16;
+    return smooth(cave.r - 34, cave.r - 14, d + wob);
+  }
   return smooth(0.575, 0.67, fbm(x * 0.0021 + 91.3, z * 0.0021 - 40.1, 4));
 }
 
@@ -60,6 +73,19 @@ function duneProfile(s: number): number {
 }
 
 export function heightAt(x: number, z: number): number {
+  if (cave) {
+    const d = caveDist(x, z);
+    const wob = (noise(x * 0.02, z * 0.02) - 0.5) * 16;
+    const r = smooth(cave.r - 34, cave.r - 14, d + wob);
+    lastRock = r;
+    // fondo: increspature e piccole dune
+    const d2 = (x * 0.8 + z * 0.6) * 0.028 + noise(x * 0.012, z * 0.012) * 1.8;
+    let h = cave.floor + duneProfile(d2 - Math.floor(d2)) * 2.4 + (fbm(x * 0.008, z * 0.008, 2) - 0.5) * 6;
+    // pareti: gradoni di roccia che salgono fino alla volta
+    const w = smooth(cave.r - 40, cave.r + 10, d + wob);
+    h += w * (95 + (fbm(x * 0.03, z * 0.03, 2) - 0.5) * 18) + r * (fbm(x * 0.06, z * 0.06, 2) - 0.5) * 6;
+    return h;
+  }
   const base = (fbm(x * 0.0009, z * 0.0009, 3) - 0.5) * 70;
   // dune grandi, curve (coordinate deformate dal rumore = mezzelune)
   const wx = x + (fbm(x * 0.0035, z * 0.0035, 2) - 0.5) * 220;
