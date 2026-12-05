@@ -149,11 +149,11 @@ export function createWorm(scene: THREE.Scene) {
   // gola: tunnel di carne che si perde nel buio
   const fleshMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.5, emissive: 0x4a0c02, emissiveIntensity: 0.3, side: THREE.BackSide });
   {
-    const g = new THREE.CylinderGeometry(0.97, 0.75, 4, 40, 8, true).rotateX(Math.PI / 2).translate(0, 0, -2);
+    const g = new THREE.CylinderGeometry(0.97, 0.8, 1.35, 40, 6, true).rotateX(Math.PI / 2).translate(0, 0, -0.675);
     const p = g.attributes.position as THREE.BufferAttribute;
     const c = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) {
-      const k = Math.pow(1 + p.getZ(i) / 4, 2.2); // più dentro, più scuro
+      const k = Math.pow(1 + p.getZ(i) / 1.35, 2.2); // più dentro, più scuro
       c[i * 3] = 0.62 * k + 0.02; c[i * 3 + 1] = 0.24 * k + 0.01; c[i * 3 + 2] = 0.18 * k + 0.01;
     }
     g.setAttribute('color', new THREE.BufferAttribute(c, 3));
@@ -161,7 +161,7 @@ export function createWorm(scene: THREE.Scene) {
   }
   const throatMat = new THREE.MeshStandardMaterial({ color: 0x0a0302, emissive: 0xff5a10, emissiveIntensity: 0.1 });
   const throat = new THREE.Mesh(new THREE.CircleGeometry(0.8, 24), throatMat);
-  throat.position.z = -3.9;
+  throat.position.z = -1.32;
   head.add(throat);
   // gola foderata di fili: anelli fitti di aghi sottili e lunghi che convergono verso il centro (come fanoni);
   // chiari e appena luminosi, così si leggono anche nel buio della gola
@@ -174,7 +174,7 @@ export function createWorm(scene: THREE.Scene) {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), dv = new THREE.Vector3();
     let n = 0;
     for (let ring = 0; ring < RINGS; ring++) {
-      const z = 0.25 - ring * 0.36, r = 0.97 - ring * 0.022;
+      const z = 0.25 - ring * 0.16, r = 0.97 - ring * 0.018;
       for (let i = 0; i < PER; i++) {
         const a = (i / PER) * Math.PI * 2 + ring * 0.137;
         // i primi anelli quasi radiali (si vedono dalla bocca), i più profondi piegati verso la gola
@@ -510,7 +510,8 @@ export function createWorm(scene: THREE.Scene) {
       if (l > 1e-4) d3.set(x0 - x1, y0 - y1, z0 - z1).normalize();
       else d3.copy(s.dir);
       const t = i / n;
-      const r = s.R * (1 - 0.6 * Math.pow(t, 2.2)) * (1 + 0.025 * Math.sin(wiggle - i * 0.6));
+      // coda affusolata: cala piano lungo il corpo, poi nell'ultimo quarto si stringe fino a una punta
+      const r = s.R * (1 - 0.45 * Math.pow(t, 1.8)) * (1 - 0.88 * THREE.MathUtils.smoothstep(t, 0.68, 1)) * (1 + 0.025 * Math.sin(wiggle - i * 0.6));
       tmpM.lookAt(eye.copy(v).add(d3), v, up);
       q.setFromRotationMatrix(tmpM);
       sc.set(r, r, sp * 1.18);
