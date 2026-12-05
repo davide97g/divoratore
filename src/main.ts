@@ -889,7 +889,7 @@ requestAnimationFrame(frame);
 
 // accesso per i test headless
 (window as unknown as { dv: unknown }).dv = {
-  get state() { return { cam: [camera.position.x, camera.position.y, camera.position.z, camLook.x, camLook.y, camLook.z].map(Math.round), g: Math.round(heightAt(W.pos.x, W.pos.z)), vy: W.vy, mode, score, hunger, elapsed, eaten: eatenTotal, harvesters, combo: bestCombo, worm: { x: W.pos.x, y: W.pos.y, z: W.pos.z, air: W.air, R: W.R, seg: W.segCount }, prey: prey.ents.length, storm, dayT }; },
+  get state() { return { cam: [camera.position.x, camera.position.y, camera.position.z, camLook.x, camLook.y, camLook.z].map(Math.round), g: Math.round(heightAt(W.pos.x, W.pos.z)), vy: W.vy, mode, score, hunger, elapsed, eaten: eatenTotal, harvesters, combo: bestCombo, worm: { mouth: W.mouth, above: W.pos.y - heightAt(W.pos.x, W.pos.z), x: W.pos.x, y: W.pos.y, z: W.pos.z, air: W.air, R: W.R, seg: W.segCount }, prey: prey.ents.length, storm, dayT }; },
   setTime(t: number) { dayT = t; },
   log: dbgLog,
   prof: { max: profMax, sum: profSum },
