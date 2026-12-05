@@ -1,0 +1,734 @@
+// Il Divoratore — Giorno 17. Il verme gigante del deserto: nuoti sotto le dune, carichi, emergi, divori.
+// Mondo infinito (riquadri attorno al verme), giorno e notte, tempeste di sabbia, roccia dove non si passa,
+// campi di spezia, mietitrici col trasportatore che arriva a salvarle.
+// Test: ?bot (gioca da solo), ?touch (comandi del telefono), ?t=0..1 (ora del giorno), ?storm, ?shot, ?seconds=N.
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { createTerrain, sandUniforms, CHUNK } from './terrain';
+import { createFx } from './fx';
+import { createWorm } from './worm';
+import { createPrey, INFO, type Ent } from './prey';
+import { findStart, heightAt, rockAt } from './world';
+import * as A from './audio';
+import * as S from './scores';
+
+const q = new URLSearchParams(location.search);
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const hasPad = q.has('touch') || matchMedia('(pointer: coarse)').matches;
+const low = hasPad || q.has('low');
+const BOT = q.has('bot');
+if (hasPad) document.body.classList.add('touch');
+const fmt = (n: number) => Math.round(n).toLocaleString('it-IT');
+
+// ---------- render ----------
+THREE.ColorManagement.enabled = true;
+const canvas = $<HTMLCanvasElement>('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, powerPreference: 'high-performance', preserveDrawingBuffer: q.has('shot') });
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(58, 1, 0.5, 4000);
+const RADIUS = low ? 4 : 5;
+const FAR = (RADIUS + 0.3) * CHUNK;
+scene.fog = new THREE.Fog(0xe9c49a, 200, FAR);
+const fog = scene.fog as THREE.Fog;
+
+const skyU = {
+  top: { value: new THREE.Color(0x5d9fd8) },
+  hor: { value: new THREE.Color(0xf0d2a8) },
+  sunDir: { value: new THREE.Vector3(0.5, 0.5, 0.3) },
+  sunCol: { value: new THREE.Color(1, 0.9, 0.7) },
+  stars: { value: 0 },
+};
+{
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(3000, 32, 16),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: skyU,
+      vertexShader: 'varying vec3 vD; void main(){ vD = normalize((modelMatrix * vec4(position, 0.)).xyz); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position.z = gl_Position.w; }',
+      fragmentShader: /* glsl */ `uniform vec3 top, hor, sunDir, sunCol; uniform float stars; varying vec3 vD;
+        float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 45.164))) * 43758.5453); }
+        void main(){ vec3 d = normalize(vD); float e = clamp(d.y, 0., 1.);
+          vec3 c = mix(hor, top, pow(e, .5));
+          float s = max(0., dot(d, normalize(sunDir)));
+          c += sunCol * (pow(s, 900.) * 6. + pow(s, 60.) * .35 + pow(s, 6.) * .18);
+          // due lune
+          vec3 m1 = normalize(vec3(-.5, .45, -.6)), m2 = normalize(vec3(-.3, .3, -.75));
+          c += vec3(.9, .92, 1.) * (smoothstep(.9994, .9997, dot(d, m1)) * .9 + smoothstep(.9997, .99985, dot(d, m2)) * .6) * stars;
+          vec3 g = floor(d * 400.); float st = step(.9985, h(g)) * smoothstep(.0, .25, d.y);
+          c += vec3(st) * stars * .9;
+          c = mix(c, hor, smoothstep(.06, -.02, d.y));
+          gl_FragColor = vec4(c, 1.); }`,
+    }),
+  );
+  sky.renderOrder = -1;
+  sky.frustumCulled = false;
+  camera.add(sky);
+  scene.add(camera);
+}
+const hemi = new THREE.HemisphereLight(0xbcd4ff, 0x9a5e34, 1.0);
+const sun = new THREE.DirectionalLight(0xfff0d8, 3.4);
+sun.castShadow = true;
+sun.shadow.mapSize.set(low ? 1024 : 2048, low ? 1024 : 2048);
+sun.shadow.bias = -0.0005;
+sun.shadow.normalBias = 0.6;
+{
+  const c = sun.shadow.camera;
+  c.left = -130; c.right = 130; c.top = 130; c.bottom = -130; c.near = 10; c.far = 700;
+}
+scene.add(hemi, sun, sun.target);
+// riflessi per i metalli dei mezzi (senza, il metallo viene nero)
+const envTex = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.55, 0.9);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+let quality = 1;
+function resize() {
+  const pad = hasPad ? Math.min(180, Math.max(132, innerHeight * 0.18)) : 0;
+  document.documentElement.style.setProperty('--pad', pad + 'px');
+  const w = innerWidth, h = innerHeight - pad;
+  const dpr = Math.min(devicePixelRatio || 1, Math.sqrt(2.1e6 / (w * h)), 2) * quality;
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(w, h, false);
+  composer.setPixelRatio(dpr);
+  composer.setSize(w, h);
+  bloom.resolution.set((w * dpr) / 2, (h * dpr) / 2);
+  camera.aspect = w / h;
+  camera.fov = w / h < 0.8 ? 72 : 58;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+// qualità adattiva (come Trash-Me): se i frame rallentano cala la risoluzione
+const frameMs: number[] = [];
+let qualityAt = 0, calm = 0;
+function adaptQuality(ms: number, t: number) {
+  if (document.hidden || ms > 250) return;
+  frameMs.push(ms);
+  if (t - qualityAt < 2000) return;
+  qualityAt = t;
+  if (frameMs.length < 30) { frameMs.length = 0; return; }
+  const sorted = [...frameMs].sort((a, b) => a - b);
+  const base = sorted[Math.floor(sorted.length * 0.1)];
+  const slow = frameMs.filter((x) => x > base * 1.4 && x > 12).length / frameMs.length;
+  frameMs.length = 0;
+  if (slow > 0.08 && quality > 0.56) { quality = Math.max(0.55, quality * 0.85); calm = 0; resize(); }
+  else if (slow < 0.015 && quality < 1 && ++calm >= 3) { quality = Math.min(1, quality * 1.08); calm = 0; resize(); }
+}
+
+// ---------- mondo ----------
+const terrain = createTerrain(scene, RADIUS);
+const fx = createFx(scene);
+const worm = createWorm(scene, terrain.material);
+const prey = createPrey(scene, fx, envTex);
+const W = worm.s;
+
+// ---------- stato ----------
+type Mode = 'title' | 'play' | 'dying' | 'over';
+let mode: Mode = 'title';
+let score = 0, best = Number(localStorage.getItem('divoratore-best') || 0);
+let hunger = 100, elapsed = 0, bestCombo = 0, eatenTotal = 0, harvesters = 0;
+let combo = 0, breachPts = 0;
+let dayT = q.has('t') ? Number(q.get('t')) : 0.3; // 0 = mezzanotte, 0.25 alba, 0.5 mezzogiorno, 0.75 tramonto
+const DAY_LEN = 240;
+let storm = 0, stormPhase: 'calm' | 'rise' | 'full' | 'fall' = 'calm', stormT = q.has('storm') ? 0 : 75 + Math.random() * 30;
+const wind = new THREE.Vector2(0.8, 0.6).normalize();
+let shake = 0, fovKick = 0, deadT = 0;
+let cause = '';
+
+function resetGame() {
+  prey.clear();
+  const st = findStart();
+  worm.reset(st.x, st.z, Math.random() * 6.28);
+  score = 0; hunger = 100; elapsed = 0; bestCombo = 0; eatenTotal = 0; harvesters = 0; combo = 0; breachPts = 0;
+  terrain.update(W.pos.x, W.pos.z, 0);
+  camPos.set(W.pos.x - Math.sin(W.yaw) * 60, W.pos.y + 50, W.pos.z - Math.cos(W.yaw) * 60);
+  // qualche preda vicina per cominciare subito
+  prey.spawnHarvester(W.pos.x, W.pos.z, 120, 260);
+  prey.spawnConvoy(W.pos.x, W.pos.z, 90, 180);
+  prey.spawnWalkers(W.pos.x, W.pos.z, 70, 140);
+}
+
+// ---------- input ----------
+const keys = new Set<string>();
+let steerTouch = 0, holdTouch = false;
+addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
+  keys.add(e.code);
+  if (e.code === 'Space') e.preventDefault();
+  if ((e.code === 'Enter' || e.code === 'Space') && (mode === 'title' || (mode === 'over' && deadT > 1.6))) start();
+  if (e.code === 'KeyM') toggleMute();
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+
+if (hasPad) {
+  $('pad').hidden = false;
+  const steer = $('steer'), knob = $('knob'), btn = $('emergi');
+  let sid = -1;
+  const setSteer = (cx: number) => {
+    const r = steer.getBoundingClientRect();
+    let v = ((cx - r.left) / r.width) * 2 - 1;
+    v = Math.max(-1, Math.min(1, v * 1.25));
+    steerTouch = Math.abs(v) < 0.12 ? 0 : v;
+    knob.style.transform = `translateX(${v * (r.width / 2 - 36)}px)`;
+  };
+  steer.addEventListener('pointerdown', (e) => { sid = e.pointerId; steer.setPointerCapture(sid); setSteer(e.clientX); A.unlockAudio(); });
+  steer.addEventListener('pointermove', (e) => { if (e.pointerId === sid) setSteer(e.clientX); });
+  const endS = (e: PointerEvent) => { if (e.pointerId !== sid) return; sid = -1; steerTouch = 0; knob.style.transform = ''; };
+  steer.addEventListener('pointerup', endS);
+  steer.addEventListener('pointercancel', endS);
+  btn.addEventListener('pointerdown', (e) => { btn.setPointerCapture(e.pointerId); holdTouch = true; btn.classList.add('on'); A.unlockAudio(); e.preventDefault(); });
+  const endB = () => { holdTouch = false; btn.classList.remove('on'); };
+  btn.addEventListener('pointerup', endB);
+  btn.addEventListener('pointercancel', endB);
+  $('keys').innerHTML = '<b>Cursore</b><span>trascina a sinistra e a destra per girare</span><b>EMERGI</b><span>tieni per caricare, lascia per emergere</span>';
+}
+addEventListener('pointerdown', () => A.unlockAudio(), { capture: true });
+
+let muted = localStorage.getItem('divoratore-mute') === '1';
+function toggleMute() {
+  muted = !muted;
+  localStorage.setItem('divoratore-mute', muted ? '1' : '0');
+  A.setMuted(muted);
+  $('mute').textContent = muted ? '🔇' : '🔊';
+}
+A.setMuted(muted);
+$('mute').textContent = muted ? '🔇' : '🔊';
+$('mute').addEventListener('click', toggleMute);
+
+// ---------- UI ----------
+function pop(text: string, cls = '') {
+  const el = document.createElement('div');
+  el.className = 'pop ' + cls;
+  el.textContent = text;
+  const box = $('pops');
+  box.appendChild(el);
+  while (box.children.length > 4) box.firstElementChild!.remove();
+  setTimeout(() => el.remove(), 1450);
+}
+function banner(t: string, s: string) {
+  const b = $('banner');
+  $('bt').textContent = t;
+  $('bs').textContent = s;
+  $('bs').hidden = !s;
+  b.classList.remove('show');
+  void b.offsetWidth;
+  b.classList.add('show');
+}
+
+function boardHtml(b: S.Board | null, small: boolean): string {
+  if (!b || !b.rows.length) return small ? '' : '<div class="rules">Classifica non raggiungibile.</div>';
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const nm = (r: { tag: string; name: string | null }) => esc(S.displayName(r));
+  const r = b.rows;
+  const step = (row: S.Row | undefined, cls: string, n: number) =>
+    row ? `<div class="st ${cls}${row.me ? ' me' : ''}">${n === 1 ? '<div class="crown">👑</div>' : ''}<div class="nm">${nm(row)}</div><div class="pt">${fmt(row.score)}</div><div class="blk">${n}</div></div>` : '<div class="st"></div>';
+  let h = `<h3>Classifica</h3><div class="podium">${step(r[1], 'p2', 2)}${step(r[0], 'p1', 1)}${step(r[2], 'p3', 3)}</div>`;
+  const rest = r.slice(3, small ? 5 : 8);
+  if (rest.length || (!small && b.me)) {
+    h += '<div class="rows">';
+    for (const row of rest) h += `<div class="r${row.me ? ' me' : ''}"><span>${row.rank}°</span><span class="n">${nm(row)}</span><span>${fmt(row.score)}</span></div>`;
+    if (!small && b.me && b.me.rank && !r.slice(0, 8).some((x) => x.me))
+      h += `<div class="gap">···</div><div class="r me"><span>${b.me.rank}°</span><span class="n">${nm(b.me)}</span><span>${fmt(b.me.score)}</span></div>`;
+    h += '</div>';
+  }
+  if (!small && b.me) {
+    if (b.me.rank === 1) h += '<div class="nextup">Sei in testa!</div>';
+    else if (b.next) h += `<div class="nextup">+${fmt(b.next.score - b.me.score + 1)} punti e superi "${nm(b.next)}" (${b.next.rank}°)</div>`;
+  }
+  return h;
+}
+
+const nickIn = $<HTMLInputElement>('nick');
+nickIn.value = S.player().nick || '';
+nickIn.addEventListener('change', () => S.setNick(nickIn.value));
+nickIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { S.setNick(nickIn.value); nickIn.blur(); } });
+S.board(10).then((b) => ($('tboard').innerHTML = boardHtml(b, true)));
+
+function start() {
+  A.unlockAudio();
+  if (nickIn.value.trim() !== (S.player().nick || '')) S.setNick(nickIn.value);
+  $('title').hidden = true;
+  $('over').hidden = true;
+  $('hud').hidden = false;
+  $('radar').hidden = false;
+  $('help').hidden = hasPad;
+  resetGame();
+  mode = 'play';
+  canvas.focus();
+  banner('Il Divoratore', 'si sveglia');
+}
+$('play').addEventListener('click', start);
+$('again').addEventListener('click', start);
+
+function gameOver(why: string) {
+  if (mode !== 'play') return;
+  mode = 'dying';
+  deadT = 0;
+  cause = why;
+  A.sWarn();
+}
+async function showOver() {
+  mode = 'over';
+  const rec = score > best;
+  if (rec) { best = score; localStorage.setItem('divoratore-best', String(best)); }
+  $('ocause').textContent = cause;
+  $('ofinal').textContent = fmt(score);
+  $('orec').textContent = rec && score > 0 ? 'Nuovo record!' : `Record: ${fmt(best)}`;
+  $('ostats').innerHTML = `<span>Divorati <b>${eatenTotal}</b></span><span>Mietitrici <b>${harvesters}</b></span><span>Boccone max <b>×${bestCombo}</b></span><span>Tempo <b>${Math.floor(elapsed / 60)}:${String(Math.floor(elapsed % 60)).padStart(2, '0')}</b></span>`;
+  $('oboard').innerHTML = '<div class="rules">Classifica…</div>';
+  $('over').hidden = false;
+  $('hud').hidden = true;
+  $('radar').hidden = true;
+  $('help').hidden = true;
+  if (score > 0 && !BOT) await S.submit(Math.round(score), Math.round(elapsed), bestCombo);
+  const b = await S.board(10);
+  $('oboard').innerHTML = boardHtml(b, false);
+  S.board(10).then((bb) => ($('tboard').innerHTML = boardHtml(bb, true)));
+}
+
+// ---------- giorno, notte, tempesta ----------
+const C = (h: number) => new THREE.Color(h);
+const KEYS = [
+  // t, cielo alto, orizzonte, sole, intensità sole, emisfero, nebbia
+  { t: 0.0, top: C(0x0b1630), hor: C(0x2a3550), sun: C(0x9fb4ff), si: 0.55, hi: 0.35, fog: C(0x2a3248) },
+  { t: 0.22, top: C(0x1d2c55), hor: C(0x8a6a78), sun: C(0xffa27a), si: 0.8, hi: 0.45, fog: C(0x6e5664) },
+  { t: 0.28, top: C(0x5b8fd0), hor: C(0xf6b483), sun: C(0xffc08a), si: 2.6, hi: 0.8, fog: C(0xe8b38a) },
+  { t: 0.42, top: C(0x3f8ee0), hor: C(0xeed0a6), sun: C(0xfff0d6), si: 3.0, hi: 0.9, fog: C(0xe6c69c) },
+  { t: 0.6, top: C(0x3d8ade), hor: C(0xecc89a), sun: C(0xffecd0), si: 3.0, hi: 0.9, fog: C(0xe4c094) },
+  { t: 0.72, top: C(0x4b70b8), hor: C(0xf59a5a), sun: C(0xff9a50), si: 2.4, hi: 0.75, fog: C(0xe89a62) },
+  { t: 0.79, top: C(0x23305e), hor: C(0x9a5a5a), sun: C(0xff7a50), si: 0.9, hi: 0.5, fog: C(0x6a4650) },
+  { t: 1.0, top: C(0x0b1630), hor: C(0x2a3550), sun: C(0x9fb4ff), si: 0.55, hi: 0.35, fog: C(0x2a3248) },
+];
+const tmpC = new THREE.Color(), tmpC2 = new THREE.Color(), stormCol = new THREE.Color(0xb57a48), stormSky = new THREE.Color(0xa8703f);
+const sunDir = new THREE.Vector3();
+let nightK = 0;
+function applyDay() {
+  let i = 0;
+  while (i < KEYS.length - 2 && dayT > KEYS[i + 1].t) i++;
+  const a = KEYS[i], b = KEYS[i + 1];
+  const k = THREE.MathUtils.smoothstep(dayT, a.t, b.t);
+  const lerp = (x: number, y: number) => x + (y - x) * k;
+  // il sole gira; di notte la luce viene dalle lune (dall'altra parte)
+  const ang = (dayT - 0.25) * Math.PI * 2;
+  const el = Math.sin(ang);
+  if (el > -0.05) sunDir.set(Math.cos(ang) * 0.8, Math.max(0.12, el), 0.45).normalize();
+  else sunDir.set(-0.5, 0.55, -0.6).normalize();
+  nightK = THREE.MathUtils.clamp(1 - (el + 0.1) / 0.3, 0, 1);
+  skyU.top.value.copy(a.top).lerp(b.top, k).lerp(stormSky, storm * 0.85);
+  skyU.hor.value.copy(a.hor).lerp(b.hor, k).lerp(stormCol, storm * 0.9);
+  skyU.sunCol.value.copy(a.sun).lerp(b.sun, k).multiplyScalar((1 - storm * 0.9) * (1 - nightK * 0.85));
+  skyU.sunDir.value.copy(sunDir);
+  skyU.stars.value = nightK * (1 - storm);
+  sun.color.copy(a.sun).lerp(b.sun, k);
+  sun.intensity = lerp(a.si, b.si) * (1 - storm * 0.65);
+  hemi.intensity = lerp(a.hi, b.hi) * 0.7 * (1 + storm * 0.3);
+  tmpC.copy(a.fog).lerp(b.fog, k);
+  tmpC2.copy(stormCol).multiplyScalar(0.5 + 0.5 * (1 - nightK));
+  fog.color.copy(tmpC).lerp(tmpC2, storm);
+  fog.near = THREE.MathUtils.lerp(260, 10, storm);
+  fog.far = THREE.MathUtils.lerp(FAR, 230, storm);
+  sandUniforms.uSunDir.value.copy(sunDir);
+  sandUniforms.uStorm.value = storm;
+  renderer.toneMappingExposure = 0.92 + nightK * 0.35;
+  prey.setNight(nightK);
+  // HUD orologio
+  const names: [number, string][] = [[0.2, 'Notte'], [0.3, 'Alba'], [0.45, 'Mattina'], [0.56, 'Sole a picco'], [0.7, 'Pomeriggio'], [0.8, 'Tramonto'], [1.01, 'Notte']];
+  const nm = names.find(([t]) => dayT < t)![1];
+  $('clock').textContent = nm;
+  $('sunic').className = 'ic' + (nightK > 0.5 ? ' moon' : '');
+  $('clockb').textContent = nightK > 0.5 ? 'punti ×1,5' : nm === 'Sole a picco' ? 'prede più lente' : '';
+}
+
+function multiplier() {
+  return (nightK > 0.5 ? 1.5 : 1) * (storm > 0.6 ? 2 : 1);
+}
+
+function updateStorm(dt: number) {
+  stormT -= dt;
+  if (stormPhase === 'calm' && stormT <= 0) {
+    stormPhase = 'rise';
+    stormT = 7;
+    const a = Math.random() * Math.PI * 2;
+    wind.set(Math.cos(a), Math.sin(a));
+    banner('Tempesta di sabbia!', 'le prede si fermano · punti ×2');
+    A.sStorm();
+  } else if (stormPhase === 'rise') {
+    storm = Math.min(1, storm + dt / 7);
+    if (stormT <= 0) { stormPhase = 'full'; stormT = 28; }
+  } else if (stormPhase === 'full') {
+    storm = 1;
+    if (stormT <= 0) { stormPhase = 'fall'; stormT = 7; }
+  } else if (stormPhase === 'fall') {
+    storm = Math.max(0, storm - dt / 7);
+    if (stormT <= 0) { stormPhase = 'calm'; storm = 0; stormT = 80 + Math.random() * 40; }
+  }
+  const ev = $('event');
+  if (stormPhase !== 'calm') {
+    ev.hidden = false;
+    ev.className = 'chip event storm';
+    ev.textContent = stormPhase === 'fall' ? 'La tempesta passa' : `Tempesta ${Math.ceil(stormPhase === 'full' ? stormT : stormT + 28)} s`;
+  } else if (stormT < 10 && mode === 'play') {
+    ev.hidden = false;
+    ev.className = 'chip event';
+    ev.textContent = `Tempesta tra ${Math.ceil(stormT)} s`;
+  } else ev.hidden = true;
+}
+
+// ---------- mangiare ----------
+const hv = new THREE.Vector3();
+function tryEat() {
+  if (!W.air || W.mouth < 0.45) return;
+  const reach = W.R * 1.55;
+  for (const e of [...prey.ents]) {
+    if (e.state === 'gone' || e.state === 'eaten') continue;
+    const inf = INFO[e.kind];
+    // centro della preda: a metà altezza
+    const cy = e.y + (e.kind === 'harvester' ? 7 : e.kind === 'truck' ? 2.5 : e.kind === 'carrier' ? 0 : e.kind === 'drone' ? 0 : 1);
+    hv.set(e.x - W.pos.x, cy - W.pos.y, e.z - W.pos.z);
+    // un po' davanti alla bocca
+    const fwd = hv.dot(W.dir);
+    if (fwd < -W.R * 1.2) continue;
+    if (hv.length() < reach + inf.radius) eat(e, cy);
+  }
+}
+
+function eat(e: Ent, cy: number) {
+  const inf = INFO[e.kind];
+  e.state = 'eaten';
+  combo++;
+  eatenTotal++;
+  const mult = (1 + 0.5 * (combo - 1)) * multiplier();
+  const pts = inf.pts * mult;
+  score += pts;
+  breachPts += pts;
+  hunger = Math.min(100, hunger + inf.food);
+  worm.grow(inf.mass);
+  bestCombo = Math.max(bestCombo, combo);
+  if (e.kind === 'harvester') {
+    harvesters++;
+    fx.spiceCloud(e.x, cy, e.z, 1.6);
+    fx.explosion(e.x, cy, e.z, 1.4);
+    A.sCrunch(true);
+    A.sBoom();
+    shake = Math.max(shake, 1.4);
+    pop('MIETITRICE DIVORATA!', 'spice');
+    // se era appesa, il trasportatore se ne va da solo
+  } else if (e.kind === 'carrier') {
+    fx.explosion(e.x, cy, e.z, 2);
+    A.sCrunch(true);
+    A.sBoom();
+    shake = Math.max(shake, 1.6);
+    pop('TRASPORTATORE IN BOCCA!', 'spice');
+    if (e.target && e.target.state === 'lift') e.target.carrier = e;
+  } else if (e.kind === 'truck' || e.kind === 'drone') {
+    fx.explosion(e.x, cy, e.z, 0.7);
+    A.sCrunch(false);
+    shake = Math.max(shake, 0.6);
+  } else {
+    A.sGulp();
+  }
+  if (combo >= 2) A.sCombo(combo);
+  pop(`+${fmt(pts)}${combo >= 2 ? `  ×${(1 + 0.5 * (combo - 1)).toLocaleString('it-IT')}` : ''}`, 'small');
+  prey.remove(e);
+}
+
+// ---------- camera ----------
+const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
+function updateCamera(dt: number, t: number) {
+  const fx_ = Math.sin(W.yaw), fz_ = Math.cos(W.yaw);
+  const g = heightAt(W.pos.x, W.pos.z);
+  const portrait = camera.aspect < 0.8;
+  const big = W.R / 4.6;
+  let dist = (portrait ? 74 : 62) * (0.85 + 0.15 * big), height = (portrait ? 40 : 30) * (0.9 + 0.1 * big);
+  if (W.air) { dist += 14; height += 6; }
+  if (mode === 'title') { dist = 70; height = 30; }
+  const cm = Number(q.get('camd') || 1);
+  dist *= cm; height *= cm;
+  const baseY = Math.max(g, W.pos.y);
+  tmpV.set(W.pos.x - fx_ * dist, baseY + height, W.pos.z - fz_ * dist);
+  // mai sotto il terreno
+  const gc = heightAt(tmpV.x, tmpV.z);
+  tmpV.y = Math.max(tmpV.y, gc + 6);
+  if (mode === 'title') {
+    const a = t * 0.08;
+    tmpV.set(W.pos.x + Math.sin(a) * 90, g + 45, W.pos.z + Math.cos(a) * 90);
+    tmpV.y = Math.max(tmpV.y, heightAt(tmpV.x, tmpV.z) + 10);
+  }
+  const k = 1 - Math.exp(-dt * (W.air ? 3.5 : 5));
+  camPos.lerp(tmpV, k);
+  const lookY = W.air ? W.pos.y * 0.6 + g * 0.4 + 4 : g + 4;
+  tmpV.set(W.pos.x + fx_ * 16, lookY, W.pos.z + fz_ * 16);
+  camLook.lerp(tmpV, 1 - Math.exp(-dt * 8));
+  camera.position.copy(camPos);
+  if (shake > 0) {
+    camera.position.x += (Math.random() - 0.5) * shake * 1.6;
+    camera.position.y += (Math.random() - 0.5) * shake * 1.6;
+    shake = Math.max(0, shake - dt * 2.2);
+  }
+  camera.lookAt(camLook);
+  const baseFov = portrait ? 72 : 58;
+  fovKick = Math.max(0, fovKick - dt * 10);
+  camera.fov += (baseFov + W.charge * 8 + fovKick - camera.fov) * Math.min(1, dt * 6);
+  camera.updateProjectionMatrix();
+}
+
+// ---------- radar ----------
+const rc = $<HTMLCanvasElement>('radar');
+const rx = rc.getContext('2d')!;
+function drawRadar(t: number) {
+  const S_ = 300, R = 140, RANGE = 600;
+  rx.clearRect(0, 0, S_, S_);
+  rx.save();
+  rx.translate(S_ / 2, S_ / 2);
+  rx.strokeStyle = 'rgba(42,29,20,.25)';
+  rx.lineWidth = 3;
+  for (const r of [R / 3, (2 * R) / 3]) { rx.beginPath(); rx.arc(0, 0, r, 0, Math.PI * 2); rx.stroke(); }
+  // rumore: quanto lontano ti sentono
+  const nr = (noiseRadius() / RANGE) * R;
+  rx.fillStyle = 'rgba(226,112,42,.16)';
+  rx.beginPath(); rx.arc(0, 0, Math.min(R, nr), 0, Math.PI * 2); rx.fill();
+  const c = Math.cos(-W.yaw), s = Math.sin(-W.yaw);
+  for (const e of prey.ents) {
+    const dx = e.x - W.pos.x, dz = e.z - W.pos.z;
+    let x = -(dx * c + dz * s), y = -(-dx * s + dz * c);
+    // in avanti = su
+    let d = Math.hypot(x, y);
+    const edge = d > RANGE;
+    if (edge) { x *= RANGE / d; y *= RANGE / d; d = RANGE; }
+    const px = (x / RANGE) * R, py = (y / RANGE) * R;
+    rx.globalAlpha = edge ? 0.5 : 1;
+    switch (e.kind) {
+      case 'harvester':
+        rx.fillStyle = e.state === 'alert' || e.state === 'lift' ? (Math.sin(t * 12) > 0 ? '#e5432f' : '#e2702a') : '#e2702a';
+        rx.fillRect(px - 9, py - 9, 18, 18);
+        rx.strokeStyle = '#2a1d14'; rx.lineWidth = 3; rx.strokeRect(px - 9, py - 9, 18, 18);
+        break;
+      case 'carrier':
+        rx.fillStyle = '#3b8fd6'; rx.beginPath(); rx.arc(px, py, 8, 0, Math.PI * 2); rx.fill();
+        break;
+      case 'truck':
+        rx.fillStyle = '#fff6e6'; rx.strokeStyle = '#2a1d14'; rx.lineWidth = 2.5;
+        rx.beginPath(); rx.arc(px, py, 6, 0, Math.PI * 2); rx.fill(); rx.stroke();
+        break;
+      case 'walker':
+        rx.fillStyle = e.state === 'safe' ? 'rgba(42,29,20,.35)' : '#2a1d14'; rx.fillRect(px - 2.5, py - 2.5, 5, 5);
+        break;
+      case 'thumper': {
+        const ph = (e.t * 1.1) % 1;
+        rx.strokeStyle = `rgba(42,29,20,${1 - ph})`; rx.lineWidth = 3;
+        rx.beginPath(); rx.arc(px, py, 4 + ph * 14, 0, Math.PI * 2); rx.stroke();
+        break;
+      }
+      case 'drone':
+        rx.fillStyle = '#5a6a7a'; rx.beginPath(); rx.moveTo(px, py - 8); rx.lineTo(px + 7, py + 6); rx.lineTo(px - 7, py + 6); rx.fill();
+        break;
+    }
+  }
+  rx.globalAlpha = 1;
+  // il verme al centro
+  rx.fillStyle = '#2a1d14';
+  rx.beginPath(); rx.moveTo(0, -12); rx.lineTo(9, 9); rx.lineTo(0, 4); rx.lineTo(-9, 9); rx.closePath(); rx.fill();
+  rx.restore();
+}
+
+function noiseRadius() {
+  if (W.air) return 320;
+  return 40 + W.speed * 1.5 + W.charge * 90;
+}
+
+// ---------- bot (test e titolo) ----------
+let botHold = false;
+const dbgLog: unknown[] = [];
+function botInput(): { steer: number; hold: boolean } {
+  let best: Ent | null = null, bd = 1e9;
+  for (const e of prey.ents) {
+    if (e.kind === 'carrier' || e.kind === 'thumper' || e.state === 'safe') continue;
+    const d = Math.hypot(e.x - W.pos.x, e.z - W.pos.z) - (e.kind === 'harvester' ? 200 : e.kind === 'truck' ? 60 : 0);
+    if (d < bd) { bd = d; best = e; }
+  }
+  if (!best) return { steer: Math.sin(elapsed * 0.3) * 0.5, hold: false };
+  const ang = Math.atan2(best.x - W.pos.x, best.z - W.pos.z);
+  let d = ang - W.yaw;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  const dist = Math.hypot(best.x - W.pos.x, best.z - W.pos.z);
+  // evita la roccia davanti
+  const ax = W.pos.x + Math.sin(W.yaw) * 40, az = W.pos.z + Math.cos(W.yaw) * 40;
+  const steer = rockAt(ax, az) > 0.2 ? 1 : THREE.MathUtils.clamp(-d * 2.5, -1, 1);
+  if (!W.air) {
+    if (dist < 95 && Math.abs(d) < 0.5) botHold = true;
+    // rilascia quando il salto arriva sopra la preda
+    const reach = 18 + W.charge * 30;
+    if (botHold && (dist < reach || Math.abs(d) > 0.9)) botHold = false;
+  } else botHold = false;
+  return { steer, hold: botHold };
+}
+
+// ---------- loop ----------
+let last = performance.now(), simT = 0;
+let sirenT = 0;
+const thumpPh = new Map<number, number>();
+const fixedSeconds = q.has('seconds') ? Number(q.get('seconds')) : 0;
+
+function frame(now: number) {
+  const ms = now - last;
+  last = now;
+  adaptQuality(ms, now);
+  const dt = Math.max(0, Math.min(1 / 20, ms / 1000));
+  step(dt);
+  composer.render();
+  requestAnimationFrame(frame);
+}
+
+function step(dt: number) {
+  simT += dt;
+  sandUniforms.uTime.value = simT;
+  dayT = (dayT + dt / DAY_LEN) % 1;
+  if (mode === 'play') {
+    elapsed += dt;
+    updateStorm(dt);
+  }
+  applyDay();
+
+  let steer = 0, hold = false;
+  if (mode === 'play') {
+    if (BOT) ({ steer, hold } = botInput());
+    else {
+      steer = (keys.has('KeyA') || keys.has('ArrowLeft') ? -1 : 0) + (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) + steerTouch;
+      hold = keys.has('Space') || keys.has('KeyW') || keys.has('ArrowUp') || holdTouch;
+    }
+  } else if (mode === 'title') ({ steer, hold } = botInput());
+  else if (mode === 'dying') { steer = 0; hold = false; }
+  steer = THREE.MathUtils.clamp(steer, -1, 1);
+
+  const wasAir = W.air;
+  const dbgVy = W.vy, dbgP = W.pos.clone();
+  const ev = worm.update(dt, mode === 'dying' ? 0 : steer, mode === 'dying' ? false : hold, 0);
+  if (ev.breach !== undefined) {
+    combo = 0;
+    breachPts = 0;
+    const p = 0.6 + ev.breach * 0.9;
+    fx.sandBurst(W.pos.x, W.pos.z, p, W.inSpice);
+    A.sBreach(p);
+    shake = Math.max(shake, 0.5 + ev.breach);
+    fovKick = 6 + ev.breach * 8;
+  }
+  if (ev.dive !== undefined) {
+    fx.sandBurst(W.pos.x, W.pos.z, ev.dive * 0.8, W.inSpice);
+    A.sDive(ev.dive);
+    shake = Math.max(shake, 0.4 * ev.dive);
+    if (combo >= 2 && mode === 'play') {
+      const words = ['', '', 'BOCCONE DOPPIO', 'BOCCONE TRIPLO', 'ABBUFFATA', 'BANCHETTO', 'CARESTIA PER LORO'];
+      pop(`${words[Math.min(combo, words.length - 1)]}!`);
+    }
+    combo = 0;
+  }
+  if (ev.rock || ev.landRock) {
+    A.sRock();
+    shake = Math.max(shake, 1.2);
+    if (mode === 'play') {
+      hunger -= 8;
+      pop('ROCCIA!', 'bad');
+    }
+    fx.sandBurst(W.pos.x, W.pos.z, 0.5);
+  }
+  void wasAir;
+  if (q.has('debug') && (Math.abs(W.vy - dbgVy) > 5 || dbgP.distanceTo(W.pos) > 8)) dbgLog.push({ dt, vy0: dbgVy, vy: W.vy, d: dbgP.distanceTo(W.pos), ev, air: W.air, mode });
+  if (!W.air) fx.spray(W.pos.x, W.pos.z, W.dir.x * W.speed, W.dir.z * W.speed, (0.25 + W.charge) * THREE.MathUtils.clamp(1 - (heightAt(W.pos.x, W.pos.z) - W.pos.y - 3) / 8, 0.15, 1));
+
+  if (mode === 'play') {
+    tryEat();
+    const decay = Math.min(3.2, 1.35 + elapsed * 0.006) * (1 - W.inSpice * 0.6) * (q.has('starve') ? 20 : 1);
+    hunger -= decay * dt;
+    if (W.inSpice > 0.5 && !W.air) hunger = Math.min(100, hunger + dt * 0.6);
+    if (hunger <= 0) { hunger = 0; gameOver('Il Divoratore muore di fame e torna a dormire'); }
+  }
+  if (mode === 'dying') {
+    deadT += dt;
+    W.speed *= 1 - dt;
+    if (deadT > 1.8) showOver();
+  }
+  if (mode === 'over') deadT += dt;
+
+  prey.update(dt, W.pos.x, W.pos.z, mode === 'play' || mode === 'title' ? noiseRadius() : 0, storm, simT, mode === 'play' ? elapsed : 30);
+
+  // suoni del mondo: mietitrice più vicina, sirene, battitori
+  let nearH = 1e9;
+  sirenT -= dt;
+  for (const e of prey.ents) {
+    const d = Math.hypot(e.x - W.pos.x, e.z - W.pos.z);
+    if (e.kind === 'harvester') {
+      nearH = Math.min(nearH, d);
+      if (e.state === 'alert' && sirenT <= 0 && d < 400) { A.sSiren(1 - d / 400); sirenT = 0.8; }
+    }
+    if (e.kind === 'thumper') {
+      const ph = (e.t * 1.1) % 1, old = thumpPh.get(e.id) ?? ph;
+      if (ph < old) A.sThump(Math.max(0, 1 - d / 350));
+      thumpPh.set(e.id, ph);
+    }
+  }
+  if (mode === 'play' || mode === 'title') A.ambience(W.speed / 40, W.charge, !W.air, W.air, storm, Math.max(0, 1 - nearH / 300), simT);
+  else A.ambience(0, 0, false, false, storm, 0, simT);
+
+  if (storm > 0.05) fx.storm(camera.position.x + wind.x * -40, camera.position.y, camera.position.z + wind.y * -40, storm, wind.x, wind.y);
+  fx.update(dt);
+  terrain.update(W.pos.x, W.pos.z, 2);
+
+  // ombre attorno al verme
+  sun.position.set(W.pos.x + sunDir.x * 300, Math.max(W.pos.y, heightAt(W.pos.x, W.pos.z)) + sunDir.y * 300, W.pos.z + sunDir.z * 300);
+  sun.target.position.set(W.pos.x, heightAt(W.pos.x, W.pos.z), W.pos.z);
+
+  updateCamera(dt, simT);
+
+  // HUD
+  if (mode === 'play' || mode === 'dying') {
+    $('pts').textContent = fmt(score);
+    $('best').textContent = `record ${fmt(Math.max(best, score))}`;
+    $('hbar').style.width = `${hunger}%`;
+    const hu = $('hunger');
+    hu.classList.toggle('low', hunger < 25);
+    hu.classList.toggle('mid', hunger >= 25 && hunger < 55);
+    $('cbar').style.width = `${W.charge * 100}%`;
+    const m = multiplier();
+    $('mult').textContent = W.inSpice > 0.5 ? 'nella spezia' : m > 1 ? `punti ×${m.toLocaleString('it-IT')}` : '';
+    if (hasPad) $('echarge').style.height = `${W.charge * 100}%`;
+    $('vign').style.opacity = hunger < 25 ? String(0.4 + 0.3 * Math.sin(simT * 6)) : '0';
+    drawRadar(simT);
+  }
+}
+
+// ---------- avvio ----------
+resetGame();
+applyDay();
+// costruisce tutto il terreno visibile prima del primo frame
+terrain.update(W.pos.x, W.pos.z, 0);
+if (BOT) start();
+if (fixedSeconds > 0) {
+  // test: simula N secondi a passo fisso, poi disegna
+  const n = Math.round(fixedSeconds * 30);
+  for (let i = 0; i < n; i++) step(1 / 30);
+}
+requestAnimationFrame(frame);
+
+// accesso per i test headless
+(window as unknown as { dv: unknown }).dv = {
+  get state() { return { cam: [camera.position.x, camera.position.y, camera.position.z, camLook.x, camLook.y, camLook.z].map(Math.round), g: Math.round(heightAt(W.pos.x, W.pos.z)), vy: W.vy, mode, score, hunger, elapsed, eaten: eatenTotal, harvesters, combo: bestCombo, worm: { x: W.pos.x, y: W.pos.y, z: W.pos.z, air: W.air, R: W.R, seg: W.segCount }, prey: prey.ents.length, storm, dayT }; },
+  setTime(t: number) { dayT = t; },
+  log: dbgLog,
+  storm() { stormT = 0; },
+};
