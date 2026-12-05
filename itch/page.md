@@ -43,5 +43,9 @@ Ricetta: `../tools/itch-page-recipe.md` (Genre `Action`, embed 960x600, Mobile f
 <h2>Comandi</h2>
 <p>A/D o frecce per girare, tieni premuto Spazio per scendere e rilascia per risalire, M audio. Da telefono: cursore a sinistra per sterzare, bottone IMMERGI a destra.</p>
 
-<p>Musica ed effetti generati nel codice.</p>
+<p>Musica ed effetti generati nel codice, più alcuni impatti registrati:</p>
+<ul>
+<li>"Muffled Distant Explosion" di NenadSimic, <a href="https://opengameart.org/node/23423">OpenGameArt</a> (CC0)</li>
+<li>"Deep Resonant Impact Rumble", "Deep Earthquake Rumble", "Earth Shaking Giant Stomps", "Deep Heavy Impact" di BudgetPixel AI, <a href="https://budgetpixel.com/sfx">budgetpixel.com</a> (CC BY 4.0)</li>
+</ul>
 ```

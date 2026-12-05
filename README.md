@@ -7,7 +7,8 @@ un leviatano lungo centinaia di metri: tieni premuto per scendere in profondità
 - Prede: mietitrici di spezia (in allarme chiamano il trasportatore che le porta via: mangiale prima, o mangia anche
   lui), carovane di cingolati, pellegrini che scappano sulla roccia e piantano battitori, ricognitori in volo.
 - Sazietà che cala (più piano nella spezia), giorno e notte (di notte punti ×1,5), tempeste di sabbia (prede ferme, ×2).
-- Suono tutto sintetizzato (Web Audio): fruscio della sabbia, rombo, vento, ruggito, crunch, sirene, battitori.
+- Suono sintetizzato (Web Audio): fruscio della sabbia, rombo, vento, ruggito, crunch, sirene, battitori; sopra, cinque
+  campioni registrati di impatti e rombi (CC0 OpenGameArt + CC BY 4.0 BudgetPixel AI, crediti in `sfx/CREDITS.md`).
 - Tre stadi: **cucciolo** in una caverna con un'apertura di luce in mezzo (mangia 18 prede, poi salta dal profondo
   dentro il fascio ed esci), **verme** libero nel deserto, **gigante** (a 40 xp) che divora anche dal basso aprendo
   sabbie mobili enormi che risucchiano le prede.

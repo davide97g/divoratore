@@ -336,6 +336,7 @@ function flash() {
 function exitCave() {
   flash();
   A.sCltum(1.3, 1.1);
+  A.sample('explosion', 0.7);
   vibrate([80, 40, 200]);
   stage = 2;
   prey.clear();
@@ -367,6 +368,8 @@ function becomeGiant() {
   prey.setDense(1);
   flash();
   A.sCltum(1.6, 0.6);
+  A.sample('explosion', 0.9, 0.6);
+  A.sample('stomps', 0.8, 0.7, 0.3);
   A.sHeavy(1.2, 0.5, 0.55);
   shake = Math.max(shake, 2.2);
   vibrate([100, 50, 100, 50, 260]);
@@ -781,6 +784,7 @@ function stageStep(dt: number) {
     A.quicksand(0);
     return;
   }
+  if (!quickWasOn) A.sample('quake', 0.8, 0.6);
   quickWasOn = true;
   Q.x += (W.pos.x - Q.x) * Math.min(1, dt * 1.2);
   Q.z += (W.pos.z - Q.z) * Math.min(1, dt * 1.2);

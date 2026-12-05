@@ -44,6 +44,7 @@ export function unlockAudio() {
     comp.threshold.value = -14;
     comp.ratio.value = 4;
     master.connect(comp).connect(ctx.destination);
+    loadSamples();
     noiseBuf = makeNoise(ctx, false);
     brownBuf = makeNoise(ctx, true);
     // fruscio di sabbia: rumore bianco in passa-banda + leggera modulazione
@@ -145,6 +146,8 @@ function tone(freq: number, dur: number, gain: number, type: OscillatorType = 's
 
 /** Il verme esce dalla sabbia: getto di sabbia + boato + ruggito. */
 export function sBreach(power: number) {
+  sample('impact-rumble', 0.7 * power);
+  if (power > 0.6) sample('explosion', 0.5 * power, 0.85);
   burst(1.6, 1800, 0.6, 0.5 * power, 'bandpass', 0.25);
   burst(1.2, 120, 0.7, 0.9 * power, 'lowpass', 0.5, true);
   tone(55, 1.2, 0.5 * power, 'sine', 0.5);
@@ -172,6 +175,7 @@ export function sBreach(power: number) {
   }
 }
 export function sDive(power: number) {
+  sample('quake', 0.45 * power, 1.1);
   burst(1.3, 1200, 0.5, 0.45 * power, 'bandpass', 0.3);
   burst(0.9, 90, 0.8, 0.8 * power, 'lowpass', 0.6, true);
 }
@@ -191,6 +195,7 @@ export function sBoom() {
   burst(0.6, 2000, 0.5, 0.4, 'bandpass', 0.3);
 }
 export function sRock() {
+  sample('stomps', 0.6, 1.1);
   burst(0.5, 220, 1, 0.9, 'lowpass', 0.4, true);
   tone(70, 0.4, 0.5, 'square', 0.5);
   burst(0.3, 3000, 3, 0.25, 'bandpass', 0.5);
@@ -274,6 +279,8 @@ export function sHeavy(power: number, when = 0, pitch = 1) {
 export function sCltum(power: number, pitch = 1) {
   sHeavy(power, 0, pitch * 1.12);
   sHeavy(power * 0.9, 0.17, pitch * 0.82);
+  sample('heavy-impact', 0.35 * power, pitch * 1.05);
+  sample('heavy-impact', 0.3 * power, pitch * 0.85, 0.17);
 }
 // sabbie mobili: bordone sub e sabbia che scivola
 let quickGain: GainNode | null = null, quickSand: GainNode | null = null;
@@ -415,4 +422,29 @@ export function startMusic() {
 /** 0..1: quanto spinge la musica. */
 export function musicIntensity(i: number) {
   targetI = Math.max(0, Math.min(1, i));
+}
+
+// campioni registrati (sfx/, licenze in sfx/CREDITS.md), sopra la sintesi
+const SAMPLES = ['explosion', 'impact-rumble', 'quake', 'stomps', 'heavy-impact'] as const;
+type Sample = (typeof SAMPLES)[number];
+const buffers: Partial<Record<Sample, AudioBuffer>> = {};
+function loadSamples() {
+  for (const n of SAMPLES)
+    fetch(`./sfx/${n}.mp3`)
+      .then((r) => r.arrayBuffer())
+      .then((b) => ctx!.decodeAudioData(b))
+      .then((buf) => { buffers[n] = buf; })
+      .catch(() => { /* resta la sintesi */ });
+}
+/** Suona un campione: rate < 1 = più grave e più lento (stadio gigante). */
+export function sample(n: Sample, vol: number, rate = 1, when = 0) {
+  const buf = buffers[n];
+  if (!ctx || !buf || vol < 0.01) return;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.playbackRate.value = rate;
+  const g = ctx.createGain();
+  g.gain.value = vol;
+  src.connect(g).connect(master);
+  src.start(ctx.currentTime + when);
 }
