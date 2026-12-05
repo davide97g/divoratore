@@ -1,7 +1,7 @@
 # Il Divoratore (delle dune)
 
 Giorno 17 di "Videogiochi della mia infanzia" (esce il 17 dicembre 2026). Sei il verme gigante del deserto:
-nuoti sotto le dune, tieni premuto per caricare, rilasci per emergere e divori quello che fa rumore.
+un leviatano lungo centinaia di metri: tieni premuto per scendere in profondità, rilasci per risalire (più giù vai, più alto salti, ma più tardi esci: il cerchio sulla sabbia dice dove) e divori quello che fa rumore.
 
 - Mondo infinito a riquadri (dune a mezzaluna, altopiani di roccia dove il verme non passa, campi di spezia rossa).
 - Prede: mietitrici di spezia (in allarme chiamano il trasportatore che le porta via: mangiale prima, o mangia anche

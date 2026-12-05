@@ -1,4 +1,4 @@
-// Il Divoratore — Giorno 17. Il verme gigante del deserto: nuoti sotto le dune, carichi, emergi, divori.
+// Il Divoratore — Giorno 17. Il verme gigante del deserto: nuoti sotto le dune, ti immergi, risali, divori.
 // Mondo infinito (riquadri attorno al verme), giorno e notte, tempeste di sabbia, roccia dove non si passa,
 // campi di spezia, mietitrici col trasportatore che arriva a salvarle.
 // Test: ?bot (gioca da solo), ?touch (comandi del telefono), ?t=0..1 (ora del giorno), ?storm, ?shot, ?seconds=N.
@@ -86,7 +86,7 @@ sun.shadow.bias = -0.0005;
 sun.shadow.normalBias = 0.6;
 {
   const c = sun.shadow.camera;
-  c.left = -110; c.right = 110; c.top = 110; c.bottom = -110; c.near = 10; c.far = 700;
+  c.left = -150; c.right = 150; c.top = 150; c.bottom = -150; c.near = 10; c.far = 700;
 }
 scene.add(hemi, sun, sun.target);
 // riflessi per i metalli dei mezzi (senza, il metallo viene nero)
@@ -138,6 +138,43 @@ const fx = createFx(scene);
 const worm = createWorm(scene);
 const prey = createPrey(scene, fx, envTex);
 const W = worm.s;
+
+// mirino: cerchio sulla sabbia dove uscirà il balzo (arancio mentre scendi, chiaro quando sta risalendo)
+const AIM_N = 72;
+const aimPos = new Float32Array((AIM_N + 1) * 2 * 3);
+const aimGeo = new THREE.BufferGeometry();
+aimGeo.setAttribute('position', new THREE.BufferAttribute(aimPos, 3));
+{
+  const ai: number[] = [];
+  for (let i = 0; i < AIM_N; i++) { const a = i * 2; ai.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+  aimGeo.setIndex(ai);
+}
+const aimMat = new THREE.MeshBasicMaterial({ color: 0xff7a2a, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+const aimRing = new THREE.Mesh(aimGeo, aimMat);
+aimRing.frustumCulled = false;
+aimRing.renderOrder = 5;
+scene.add(aimRing);
+let aimK = 0;
+function updateAim(dt: number, t: number) {
+  const want = mode === 'play' && W.aimOn ? 1 : 0;
+  aimK += (want - aimK) * Math.min(1, dt * 8);
+  aimRing.visible = aimK > 0.02;
+  if (!aimRing.visible) return;
+  const r = W.R * 1.3 * perks.reach * (1 + 0.05 * Math.sin(t * (W.rising ? 14 : 7)));
+  const w = 1 + W.R * 0.1;
+  for (let i = 0; i <= AIM_N; i++) {
+    const a = (i / AIM_N) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+    for (let k = 0; k < 2; k++) {
+      const rr = r + (k ? w : -w);
+      const x = W.aim.x + c * rr, z = W.aim.z + sn * rr;
+      const o = (i * 2 + k) * 3;
+      aimPos[o] = x; aimPos[o + 1] = heightAt(x, z) + 1.5; aimPos[o + 2] = z;
+    }
+  }
+  aimGeo.attributes.position.needsUpdate = true;
+  aimMat.color.setHex(W.rising ? 0xfff0c8 : 0xff7a2a);
+  aimMat.opacity = 0.85 * aimK;
+}
 
 // ---------- stato ----------
 type Mode = 'title' | 'play' | 'dying' | 'over';
@@ -214,7 +251,7 @@ if (hasPad) {
   const endB = () => { holdTouch = false; btn.classList.remove('on'); };
   btn.addEventListener('pointerup', endB);
   btn.addEventListener('pointercancel', endB);
-  $('keys').innerHTML = '<b>Cursore</b><span>trascina a sinistra e a destra per girare</span><b>EMERGI</b><span>tieni per caricare, lascia per emergere</span>';
+  $('keys').innerHTML = '<b>Cursore</b><span>trascina a sinistra e a destra per girare</span><b>IMMERGI</b><span>tieni per scendere, lascia per risalire: esci nel cerchio</span>';
 }
 addEventListener('pointerdown', () => A.unlockAudio(), { capture: true });
 
@@ -309,8 +346,8 @@ function win(reward: number, text: string) {
 }
 // tutorial: tre passi, una volta sola (poi localStorage)
 const TUT = [
-  { t: 'Tieni premuto', s: hasPad ? 'EMERGI per caricare' : 'Spazio per caricare' },
-  { t: 'Ora lascia!', s: 'e il Divoratore emerge' },
+  { t: 'Tieni premuto', s: (hasPad ? 'IMMERGI' : 'Spazio') + ': il Divoratore scende in profondità' },
+  { t: 'Lascia e mira!', s: 'risale con calma ed esce nel cerchio: più giù, più alto' },
   { t: 'Le prede sono sul radar', s: 'il quadrato arancio è una mietitrice: mangiala' },
 ];
 function tutorial(stepN: number) {
@@ -392,7 +429,7 @@ function applyDay() {
   tmpC.copy(a.fog).lerp(b.fog, k);
   tmpC2.copy(stormCol).multiplyScalar(0.5 + 0.5 * (1 - nightK));
   fog.color.copy(tmpC).lerp(tmpC2, storm);
-  fog.near = THREE.MathUtils.lerp(260, 10, storm);
+  fog.near = THREE.MathUtils.lerp(340, 10, storm);
   fog.far = THREE.MathUtils.lerp(FAR, 230, storm);
   sandUniforms.uSunDir.value.copy(sunDir);
   sandUniforms.uStorm.value = storm;
@@ -445,7 +482,7 @@ function updateStorm(dt: number) {
 const hv = new THREE.Vector3();
 function tryEat() {
   if (!W.air || W.mouth < 0.45) return;
-  const reach = W.R * 1.55 * perks.reach;
+  const reach = W.R * 1.3 * perks.reach;
   for (const e of [...prey.ents]) {
     if (e.state === 'gone' || e.state === 'eaten') continue;
     const inf = INFO[e.kind];
@@ -529,31 +566,39 @@ function eat(e: Ent, cy: number) {
 }
 
 // ---------- camera ----------
+let camSide = 0.25;
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), tmpV = new THREE.Vector3();
 function updateCamera(dt: number, t: number) {
   const fx_ = Math.sin(W.yaw), fz_ = Math.cos(W.yaw);
+  // camera un po' di lato (tre quarti): si vede il corpo, non solo la nuca
+  camSide += ((W.air ? 0.5 : 0.25) - camSide) * Math.min(1, dt * 1.5);
+  const bx_ = Math.sin(W.yaw - camSide), bz_ = Math.cos(W.yaw - camSide);
   const g = heightAt(W.pos.x, W.pos.z);
   const portrait = camera.aspect < 0.8;
-  const big = W.R / 4.6;
-  let dist = (portrait ? 74 : 62) * (0.85 + 0.15 * big), height = (portrait ? 40 : 30) * (0.9 + 0.1 * big);
-  if (W.air) { dist += 14; height += 6; }
-  if (mode === 'title') { dist = 70; height = 30; }
+  const big = W.R / 9;
+  let dist = (portrait ? 150 : 124) * (0.85 + 0.15 * big), height = (portrait ? 70 : 52) * (0.9 + 0.1 * big);
+  const up_ = Math.max(0, W.pos.y - g);
+  if (W.air) { dist += 20 + up_ * 0.45; height += up_ * 0.35; }
+  // giù in profondità la camera si alza un po': si vede dove andrai a uscire
+  else if (W.aimOn) { dist += 18 * W.charge; height += 22 * W.charge; }
+  if (mode === 'title') { dist = 140; height = 55; }
   const cm = Number(q.get('camd') || 1);
   dist *= cm; height *= cm;
   const baseY = Math.max(g, W.pos.y);
-  tmpV.set(W.pos.x - fx_ * dist, baseY + height, W.pos.z - fz_ * dist);
+  tmpV.set(W.pos.x - bx_ * dist, baseY + height, W.pos.z - bz_ * dist);
   // mai sotto il terreno
   const gc = heightAt(tmpV.x, tmpV.z);
   tmpV.y = Math.max(tmpV.y, gc + 6);
   if (mode === 'title') {
     const a = t * 0.08;
-    tmpV.set(W.pos.x + Math.sin(a) * 90, g + 45, W.pos.z + Math.cos(a) * 90);
+    tmpV.set(W.pos.x + Math.sin(a) * 170, g + 70, W.pos.z + Math.cos(a) * 170);
     tmpV.y = Math.max(tmpV.y, heightAt(tmpV.x, tmpV.z) + 10);
   }
   const k = 1 - Math.exp(-dt * (W.air ? 3.5 : 5));
   camPos.lerp(tmpV, k);
-  const lookY = W.air ? W.pos.y * 0.6 + g * 0.4 + 4 : g + 4;
-  tmpV.set(W.pos.x + fx_ * 16, lookY, W.pos.z + fz_ * 16);
+  const lookY = W.air ? W.pos.y * 0.6 + g * 0.4 + 6 : g + 6;
+  const ahead = W.aimOn ? 16 + Math.hypot(W.aim.x - W.pos.x, W.aim.z - W.pos.z) * 0.4 : 24;
+  tmpV.set(W.pos.x + fx_ * ahead, lookY, W.pos.z + fz_ * ahead);
   camLook.lerp(tmpV, 1 - Math.exp(-dt * 8));
   camera.position.copy(camPos);
   if (shake > 0) {
@@ -564,7 +609,7 @@ function updateCamera(dt: number, t: number) {
   camera.lookAt(camLook);
   const baseFov = portrait ? 72 : 58;
   fovKick = Math.max(0, fovKick - dt * 10);
-  camera.fov += (baseFov + W.charge * 8 + fovKick - camera.fov) * Math.min(1, dt * 6);
+  camera.fov += (baseFov + W.charge * 6 + fovKick - camera.fov) * Math.min(1, dt * 6);
   camera.updateProjectionMatrix();
 }
 
@@ -635,8 +680,10 @@ function drawRadar(t: number) {
 }
 
 function noiseRadius() {
-  if (W.air) return 320;
-  return 40 + W.speed * 1.5 + W.charge * 90;
+  if (W.air) return 360;
+  // giù in profondità è silenzioso; la risalita rimbomba
+  if (W.rising) return 120 + W.power * 220;
+  return Math.max(40, 50 + W.speed * 1.5 - W.charge * 50);
 }
 
 // ---------- bot (test e titolo) ----------
@@ -663,11 +710,13 @@ function botInput(): { steer: number; hold: boolean } {
   // evita la roccia davanti
   const ax = W.pos.x + Math.sin(W.yaw) * 40, az = W.pos.z + Math.cos(W.yaw) * 40;
   const steer = rockAt(ax, az) > 0.2 ? 1 : THREE.MathUtils.clamp(-d * 2.5, -1, 1);
-  if (!W.air) {
-    if (dist < 95 && Math.abs(d) < 0.5) botHold = true;
-    // rilascia quando il salto arriva sopra la preda
-    const reach = 18 + W.charge * 30;
-    if (botHold && (dist < reach || Math.abs(d) > 0.9)) botHold = false;
+  if (!W.air && !W.rising) {
+    if (dist < 220 && Math.abs(d) < 0.5) botHold = true;
+    // rilascia quando il punto d'uscita previsto arriva sulla preda
+    if (botHold && W.aimOn) {
+      const lead = Math.hypot(W.aim.x - W.pos.x, W.aim.z - W.pos.z);
+      if (lead >= dist - 6 || W.charge > 0.97 || Math.abs(d) > 0.9) botHold = false;
+    }
   } else botHold = false;
   return { steer, hold: botHold };
 }
@@ -723,7 +772,7 @@ function step(dt: number) {
   if (ev.breach !== undefined) {
     combo = 0;
     breachPts = 0;
-    const p = 0.6 + ev.breach * 0.9;
+    const p = (0.8 + ev.breach * 1.3) * (W.R / 9);
     fx.sandBurst(W.pos.x, W.pos.z, p, W.inSpice);
     A.sBreach(p);
     shake = Math.max(shake, 0.5 + ev.breach);
@@ -733,7 +782,7 @@ function step(dt: number) {
     if (tut === 0 || tut === 1) tutorial(2);
   }
   if (ev.dive !== undefined) {
-    fx.sandBurst(W.pos.x, W.pos.z, ev.dive * 0.8, W.inSpice);
+    fx.sandBurst(W.pos.x, W.pos.z, ev.dive * 0.9 * (W.R / 9), W.inSpice);
     A.sDive(ev.dive);
     worm.crater(W.pos.x, W.pos.z, ev.dive * 0.8);
     if (mode === 'play') for (const m of missions.value({ peak: W.peak - heightAt(W.pos.x, W.pos.z), airCombo: combo })) win(m.def.reward, m.def.text(m.def.n));
@@ -755,11 +804,13 @@ function step(dt: number) {
   }
   void wasAir;
   if (q.has('debug') && (Math.abs(W.vy - dbgVy) > 5 || dbgP.distanceTo(W.pos) > 8)) dbgLog.push({ dt, vy0: dbgVy, vy: W.vy, d: dbgP.distanceTo(W.pos), ev, air: W.air, mode });
-  if (!W.air) fx.spray(W.pos.x, W.pos.z, W.dir.x * W.speed, W.dir.z * W.speed, (0.25 + W.charge) * THREE.MathUtils.clamp(1 - (heightAt(W.pos.x, W.pos.z) - W.pos.y - 3) / 8, 0.15, 1));
+  if (!W.air) fx.spray(W.pos.x, W.pos.z, W.dir.x * W.speed, W.dir.z * W.speed, (0.3 + (W.rising ? W.power : 0)) * headK);
+  // sabbia che cola dal corpo fuori dalla duna
+  worm.exposed(4, (x, y, z, r) => { if (Math.random() < 0.7) fx.pour(x, y, z, r); });
 
   if (mode === 'play') {
     tryEat();
-    if (tut === 0 && W.charge > 0.55) tutorial(1);
+    if (tut === 0 && W.charge > 0.35) tutorial(1);
     missions.tick(dt);
     // cariche soniche: passarci vicino sotto la sabbia le fa scoppiare
     for (const e of [...prey.ents]) {
@@ -770,7 +821,8 @@ function step(dt: number) {
         A.sBoom();
         hunger -= 15;
         W.stun = 1;
-        W.charge = 0;
+        W.rising = false;
+        W.dive = 0;
         shake = Math.max(shake, 1.5);
         vibrate([80, 40, 120]);
         pop('CARICA SONICA! −15', 'bad');
@@ -833,6 +885,7 @@ function step(dt: number) {
   sun.position.set(W.pos.x + sunDir.x * 300, Math.max(W.pos.y, heightAt(W.pos.x, W.pos.z)) + sunDir.y * 300, W.pos.z + sunDir.z * 300);
   sun.target.position.set(W.pos.x, heightAt(W.pos.x, W.pos.z), W.pos.z);
 
+  updateAim(dt, simT);
   updateCamera(dt, simT);
 
   // HUD

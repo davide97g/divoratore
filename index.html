@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Il Divoratore</title>
-    <meta name="description" content="Sei il verme gigante del deserto. Nuoti sotto le dune, carichi, emergi e divori mietitrici, carovane e pellegrini." />
+    <meta name="description" content="Sei il verme gigante del deserto. Nuoti sotto le dune, ti immergi, risali e divori mietitrici, carovane e pellegrini." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@700;800;900&display=swap" rel="stylesheet" />
@@ -180,7 +180,7 @@
       </div>
     </div>
     <canvas id="radar" width="300" height="300" hidden></canvas>
-    <div class="help" id="help" hidden><b>A</b> <b>D</b> gira · tieni <b>Spazio</b> per caricare, rilascia per emergere</div>
+    <div class="help" id="help" hidden><b>A</b> <b>D</b> gira · tieni <b>Spazio</b> per scendere, rilascia per risalire: esci nel cerchio</div>
     <div id="pops"></div>
     <div id="tut" hidden><div class="t" id="tutt"></div><div class="s" id="tuts"></div></div>
     <div id="banner"><div class="t" id="bt"></div><div class="s" id="bs"></div></div>
@@ -189,10 +189,10 @@
       <div class="panel">
         <div class="day">Giorno 17 · Videogiochi della mia infanzia</div>
         <h1 class="logo">Il Divoratore<small>delle dune</small></h1>
-        <p class="tag">Sei il verme gigante del deserto. Nuoti sotto la sabbia, carichi, emergi e divori tutto quello che fa rumore.</p>
+        <p class="tag">Sei il verme gigante del deserto. Un leviatano lungo centinaia di metri: nuoti sotto la sabbia, ti immergi nel profondo e risali a mangiare tutto quello che fa rumore.</p>
         <div class="keys" id="keys">
           <b>A D ← →</b><span>gira</span>
-          <b>Spazio</b><span>tieni per caricare, rilascia per emergere</span>
+          <b>Spazio</b><span>tieni per scendere, rilascia per risalire ed emergere: più giù vai, più alto salti, ma più tardi esci</span>
         </div>
         <p class="rules">Mietitrici, carovane e pellegrini ti sentono: le mietitrici chiamano il trasportatore, i pellegrini scappano sulla roccia. Se la sazietà finisce, il Divoratore torna a dormire. La spezia ti nutre; di notte ×1,5, in tempesta ×2.</p>
         <button class="btn" id="play">Gioca</button>
@@ -214,7 +214,7 @@
 
     <div id="pad" hidden>
       <div id="steer"><div class="lab"><span>‹</span><span>›</span></div><div id="knob"></div></div>
-      <button id="emergi"><i id="echarge"></i><span>EMERGI</span></button>
+      <button id="emergi"><i id="echarge"></i><span>IMMERGI</span></button>
     </div>
     <script type="module" src="./main.js"></script>
   </body>

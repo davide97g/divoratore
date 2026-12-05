@@ -67,7 +67,7 @@ export function createFx(scene: THREE.Scene) {
       const a = Math.random() * Math.PI * 2, r = Math.random();
       const sp = rnd(4, 16) * power;
       const c = spiceK > 0 && Math.random() < spiceK ? 0xc4501c : SAND[k & 3];
-      spawn(x + Math.cos(a) * r * 5, y + 1, z + Math.sin(a) * r * 5, Math.cos(a) * sp * 0.6, rnd(8, 28) * power, Math.sin(a) * sp * 0.6, {
+      spawn(x + Math.cos(a) * r * 5 * Math.max(1, power), y + 1, z + Math.sin(a) * r * 5 * Math.max(1, power), Math.cos(a) * sp * 0.6, rnd(8, 28) * power, Math.sin(a) * sp * 0.6, {
         life: rnd(1.4, 3), size0: rnd(2, 4), size1: rnd(6, 12) * power, color: c, drag: 0.7, grav: 14,
       });
     }
@@ -89,6 +89,14 @@ export function createFx(scene: THREE.Scene) {
         life: rnd(0.8, 1.6), size0: 2, size1: rnd(5, 9), color: SAND[i & 3], alpha: 0.75, drag: 1.5, grav: 8,
       });
     }
+  }
+
+  /** Sabbia che cola dal corpo del verme fuori dalla duna. */
+  function pour(x: number, y: number, z: number, r: number) {
+    const a = Math.random() * Math.PI * 2;
+    spawn(x + Math.cos(a) * r * 0.8, y + r * (0.2 + Math.random() * 0.7), z + Math.sin(a) * r * 0.8, Math.cos(a) * 2, rnd(-1, 1), Math.sin(a) * 2, {
+      life: rnd(0.9, 1.6), size0: r * 0.25, size1: r * 0.9, color: SAND[(Math.random() * 4) | 0], alpha: 0.7, drag: 0.6, grav: 16,
+    });
   }
 
   function dust(x: number, y: number, z: number, s = 1, color = 0xd8ab78) {
@@ -155,6 +163,6 @@ export function createFx(scene: THREE.Scene) {
     mat.uniforms.fogFar.value = f.far;
   }
 
-  return { sandBurst, spray, dust, spiceCloud, explosion, storm, update, setFog, material: mat };
+  return { sandBurst, spray, dust, spiceCloud, explosion, storm, update, setFog, material: mat, pour };
 }
 export type Fx = ReturnType<typeof createFx>;

@@ -26,7 +26,7 @@ Ricetta: `../tools/itch-page-recipe.md` (Genre `Action`, embed 960x600, Mobile f
 <p>Giorno 17 di "Videogiochi della mia infanzia": per tutto dicembre rifaccio un gioco a cui giocavo da piccolo, uno al giorno, fino a capodanno. Tutti i giochi: <a href="https://videogiochi.davideghiotto.it">videogiochi.davideghiotto.it</a></p>
 
 <h2>Il Divoratore</h2>
-<p>Sei il verme gigante del deserto. Nuoti sotto le dune, tieni premuto per caricare e rilasci per emergere: il corpo esce dalla sabbia ad arco, le mascelle si aprono a fiore e tutto quello che c'è sopra finisce dentro. Se la sazietà finisce, il Divoratore torna a dormire.</p>
+<p>Sei il verme gigante del deserto. Un leviatano lungo centinaia di metri. Tieni premuto per scendere nel profondo, rilascia per risalire: più giù vai, più alto salti, ma la risalita richiede tempo e intanto avanzi, quindi bisogna mirare. Il corpo corazzato esce dalla sabbia ad arco, le tre labbra si aprono e tutto quello che c'è sopra finisce dentro. Se la sazietà finisce, il Divoratore torna a dormire.</p>
 
 <h2>Le prede</h2>
 <ul>
@@ -41,7 +41,7 @@ Ricetta: `../tools/itch-page-recipe.md` (Genre `Action`, embed 960x600, Mobile f
 <p>Una mappa infinita di dune, altopiani di roccia dove non si passa e campi di spezia che ti nutrono. Il sole gira: di notte i punti valgono una volta e mezza, nelle tempeste di sabbia le prede si fermano e valgono il doppio. Obiettivi a rotazione, livelli del verme e la classifica della serie con il tuo nick.</p>
 
 <h2>Comandi</h2>
-<p>A/D o frecce per girare, tieni premuto Spazio per caricare e rilascia per emergere, M audio. Da telefono: cursore a sinistra per sterzare, bottone EMERGI a destra.</p>
+<p>A/D o frecce per girare, tieni premuto Spazio per scendere e rilascia per risalire, M audio. Da telefono: cursore a sinistra per sterzare, bottone IMMERGI a destra.</p>
 
 <p>Musica ed effetti generati nel codice.</p>
 ```

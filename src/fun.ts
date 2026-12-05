@@ -21,7 +21,7 @@ const DEFS: Def[] = [
   { id: 'mietitrici', n: 2, reward: 800, text: (n) => `Divora ${n} mietitrici`, on: (c) => (c.kind === 'harvester' ? 1 : 0) },
   { id: 'tempesta', n: 5, reward: 700, text: (n) => `Mangia ${n} prede in tempesta`, on: (c) => (c.storm ? 1 : 0) },
   { id: 'notte', n: 4, reward: 600, text: (n) => `Mangia ${n} prede di notte`, on: (c) => (c.night ? 1 : 0) },
-  { id: 'alto', n: 40, reward: 500, text: (n) => `Balzo alto ${n} m`, value: (s) => s.peak },
+  { id: 'alto', n: 70, reward: 500, text: (n) => `Balzo alto ${n} m`, value: (s) => s.peak },
   { id: 'cacciatori', n: 2, reward: 800, text: (n) => `Mangia ${n} cacciatori`, on: (c) => (c.kind === 'hunter' ? 1 : 0) },
   { id: 'ricognitori', n: 2, reward: 600, text: (n) => `Prendi ${n} ricognitori in volo`, on: (c) => (c.kind === 'drone' ? 1 : 0) },
   { id: 'abbuffata', n: 5, reward: 900, text: (n) => `${n} prede in un solo balzo`, value: (s) => s.airCombo },
@@ -55,7 +55,7 @@ export function createMissions() {
     for (const m of active) {
       if (m.done) continue;
       if (m.def.on) m.got += m.def.on(c);
-      if (m.def.value) m.got = Math.max(m.got, m.def.value(s));
+      if (m.def.value) m.got = Math.max(m.got, Math.floor(m.def.value(s)));
       if (m.got >= m.def.n) { m.done = true; won.push(m); }
     }
     return won;
