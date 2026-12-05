@@ -4,7 +4,7 @@ Pagina: https://davide97g.itch.io/divoratore (edit id: da creare) · build con `
 Ricetta: `../tools/itch-page-recipe.md` (Genre `Action`, embed 960x600, Mobile friendly, Fullscreen button).
 
 ## Tema
-- BG `#2a1612` · BG 2 `#4a2418` · Text `#fff6e6` · Link `#e2702a`
+- BG `#0d0a07` · BG 2 `#2b2118` · Text `#ece2cf` · Link `#e07a32`
 
 ## Testi
 

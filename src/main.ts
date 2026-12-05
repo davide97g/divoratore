@@ -7,6 +7,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createTerrain, sandUniforms, CHUNK } from './terrain';
 import { createFx } from './fx';
@@ -96,6 +97,27 @@ composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.35, 0.55, 0.9);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
+// grading da epica del deserto: il sole toglie il colore (alte luci sbiancate verso l'osso), ombre neutre e fredde,
+// poca saturazione, vignetta e grana da pellicola
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uGrain: { value: 0.045 }, uVig: { value: 0.75 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse; uniform float uTime, uGrain, uVig; varying vec2 vUv;
+    void main(){
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      float l = dot(c, vec3(.299, .587, .114));
+      c = mix(c, vec3(l) * vec3(1.04, 1., .92), smoothstep(.5, 1., l) * .5);
+      c = mix(vec3(l), c, .8);
+      c = mix(c, c * vec3(.9, .94, 1.02), (1. - smoothstep(0., .35, l)) * .55);
+      c = (c - .5) * 1.07 + .5;
+      vec2 d = vUv - .5; c *= 1. - dot(d, d) * uVig;
+      float g = fract(sin(dot(floor(gl_FragCoord.xy) + fract(uTime) * 517., vec2(12.9898, 78.233))) * 43758.5453);
+      c += (g - .5) * uGrain;
+      gl_FragColor = vec4(c, 1.);
+    }`,
+});
+composer.addPass(grade);
 
 let quality = 1;
 function resize() {
@@ -394,14 +416,14 @@ async function showOver() {
 const C = (h: number) => new THREE.Color(h);
 const KEYS = [
   // t, cielo alto, orizzonte, sole, intensità sole, emisfero, nebbia
-  { t: 0.0, top: C(0x0b1630), hor: C(0x2a3550), sun: C(0x9fb4ff), si: 0.55, hi: 0.35, fog: C(0x2a3248) },
-  { t: 0.22, top: C(0x1d2c55), hor: C(0x8a6a78), sun: C(0xffa27a), si: 0.8, hi: 0.45, fog: C(0x6e5664) },
-  { t: 0.28, top: C(0x5b8fd0), hor: C(0xf6b483), sun: C(0xffc08a), si: 2.6, hi: 0.8, fog: C(0xe8b38a) },
-  { t: 0.42, top: C(0x3f8ee0), hor: C(0xeed0a6), sun: C(0xfff0d6), si: 3.0, hi: 0.9, fog: C(0xe6c69c) },
-  { t: 0.6, top: C(0x3d8ade), hor: C(0xecc89a), sun: C(0xffecd0), si: 3.0, hi: 0.9, fog: C(0xe4c094) },
-  { t: 0.72, top: C(0x4b70b8), hor: C(0xf59a5a), sun: C(0xff9a50), si: 2.4, hi: 0.75, fog: C(0xe89a62) },
-  { t: 0.79, top: C(0x23305e), hor: C(0x9a5a5a), sun: C(0xff7a50), si: 0.9, hi: 0.5, fog: C(0x6a4650) },
-  { t: 1.0, top: C(0x0b1630), hor: C(0x2a3550), sun: C(0x9fb4ff), si: 0.55, hi: 0.35, fog: C(0x2a3248) },
+  { t: 0.0, top: C(0x0a0e16), hor: C(0x2a2c33), sun: C(0xaab8d0), si: 0.55, hi: 0.35, fog: C(0x25272d) },
+  { t: 0.22, top: C(0x262c3e), hor: C(0x8a6e62), sun: C(0xffaa78), si: 0.8, hi: 0.45, fog: C(0x6a5a52) },
+  { t: 0.28, top: C(0x7d8ea2), hor: C(0xf0c49a), sun: C(0xffc896), si: 2.6, hi: 0.8, fog: C(0xe2bd94) },
+  { t: 0.42, top: C(0x93a3b2), hor: C(0xeadcc4), sun: C(0xfff6e8), si: 3.2, hi: 0.85, fog: C(0xdcc8a6) },
+  { t: 0.6, top: C(0x96a4b0), hor: C(0xe8d8bc), sun: C(0xfff4e4), si: 3.2, hi: 0.85, fog: C(0xdac39e) },
+  { t: 0.72, top: C(0x6a7286), hor: C(0xe8945a), sun: C(0xffa060), si: 2.4, hi: 0.75, fog: C(0xd8905e) },
+  { t: 0.79, top: C(0x2a2c40), hor: C(0x8a4e40), sun: C(0xff7a48), si: 0.9, hi: 0.5, fog: C(0x5a3e38) },
+  { t: 1.0, top: C(0x0a0e16), hor: C(0x2a2c33), sun: C(0xaab8d0), si: 0.55, hi: 0.35, fog: C(0x25272d) },
 ];
 const tmpC = new THREE.Color(), tmpC2 = new THREE.Color(), stormCol = new THREE.Color(0xb57a48), stormSky = new THREE.Color(0xa8703f);
 const sunDir = new THREE.Vector3();
@@ -621,12 +643,12 @@ function drawRadar(t: number) {
   rx.clearRect(0, 0, S_, S_);
   rx.save();
   rx.translate(S_ / 2, S_ / 2);
-  rx.strokeStyle = 'rgba(42,29,20,.25)';
+  rx.strokeStyle = 'rgba(236,226,207,.25)';
   rx.lineWidth = 3;
   for (const r of [R / 3, (2 * R) / 3]) { rx.beginPath(); rx.arc(0, 0, r, 0, Math.PI * 2); rx.stroke(); }
   // rumore: quanto lontano ti sentono
   const nr = (noiseRadius() / RANGE) * R;
-  rx.fillStyle = 'rgba(226,112,42,.16)';
+  rx.fillStyle = 'rgba(224,122,50,.14)';
   rx.beginPath(); rx.arc(0, 0, Math.min(R, nr), 0, Math.PI * 2); rx.fill();
   const c = Math.cos(-W.yaw), s = Math.sin(-W.yaw);
   for (const e of prey.ents) {
@@ -640,24 +662,24 @@ function drawRadar(t: number) {
     rx.globalAlpha = edge ? 0.5 : 1;
     switch (e.kind) {
       case 'harvester':
-        rx.fillStyle = e.state === 'alert' || e.state === 'lift' ? (Math.sin(t * 12) > 0 ? '#e5432f' : '#e2702a') : '#e2702a';
+        rx.fillStyle = e.state === 'alert' || e.state === 'lift' ? (Math.sin(t * 12) > 0 ? '#e5432f' : '#e07a32') : '#e07a32';
         if (e.golden) rx.fillStyle = Math.sin(t * 8) > 0 ? '#ffc23a' : '#fff0a0';
         rx.fillRect(px - 9, py - 9, 18, 18);
-        rx.strokeStyle = '#2a1d14'; rx.lineWidth = 3; rx.strokeRect(px - 9, py - 9, 18, 18);
+        rx.strokeStyle = '#ece2cf'; rx.lineWidth = 3; rx.strokeRect(px - 9, py - 9, 18, 18);
         break;
       case 'carrier':
-        rx.fillStyle = '#3b8fd6'; rx.beginPath(); rx.arc(px, py, 8, 0, Math.PI * 2); rx.fill();
+        rx.fillStyle = '#9fb0b8'; rx.beginPath(); rx.arc(px, py, 8, 0, Math.PI * 2); rx.fill();
         break;
       case 'truck':
-        rx.fillStyle = '#fff6e6'; rx.strokeStyle = '#2a1d14'; rx.lineWidth = 2.5;
+        rx.fillStyle = '#0d0a07'; rx.strokeStyle = '#ece2cf'; rx.lineWidth = 2.5;
         rx.beginPath(); rx.arc(px, py, 6, 0, Math.PI * 2); rx.fill(); rx.stroke();
         break;
       case 'walker':
-        rx.fillStyle = e.state === 'safe' ? 'rgba(42,29,20,.35)' : '#2a1d14'; rx.fillRect(px - 2.5, py - 2.5, 5, 5);
+        rx.fillStyle = e.state === 'safe' ? 'rgba(236,226,207,.35)' : '#ece2cf'; rx.fillRect(px - 2.5, py - 2.5, 5, 5);
         break;
       case 'thumper': {
         const ph = (e.t * 1.1) % 1;
-        rx.strokeStyle = `rgba(42,29,20,${1 - ph})`; rx.lineWidth = 3;
+        rx.strokeStyle = `rgba(236,226,207,${1 - ph})`; rx.lineWidth = 3;
         rx.beginPath(); rx.arc(px, py, 4 + ph * 14, 0, Math.PI * 2); rx.stroke();
         break;
       }
@@ -668,13 +690,13 @@ function drawRadar(t: number) {
         rx.strokeStyle = '#b8321e'; rx.lineWidth = 3; rx.beginPath(); rx.moveTo(px - 5, py - 5); rx.lineTo(px + 5, py + 5); rx.moveTo(px + 5, py - 5); rx.lineTo(px - 5, py + 5); rx.stroke();
         break;
       case 'drone':
-        rx.fillStyle = '#5a6a7a'; rx.beginPath(); rx.moveTo(px, py - 8); rx.lineTo(px + 7, py + 6); rx.lineTo(px - 7, py + 6); rx.fill();
+        rx.fillStyle = '#8f9aa0'; rx.beginPath(); rx.moveTo(px, py - 8); rx.lineTo(px + 7, py + 6); rx.lineTo(px - 7, py + 6); rx.fill();
         break;
     }
   }
   rx.globalAlpha = 1;
   // il verme al centro
-  rx.fillStyle = '#2a1d14';
+  rx.fillStyle = '#ece2cf';
   rx.beginPath(); rx.moveTo(0, -12); rx.lineTo(9, 9); rx.lineTo(0, 4); rx.lineTo(-9, 9); rx.closePath(); rx.fill();
   rx.restore();
 }
@@ -738,6 +760,7 @@ function frame(now: number) {
   step(dt * timeScale);
   prof('step', _t); }
   { const _t = performance.now();
+  grade.uniforms.uTime.value = now / 1000;
   composer.render();
   prof('render', _t); }
   requestAnimationFrame(frame);

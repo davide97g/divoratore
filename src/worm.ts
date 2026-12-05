@@ -50,7 +50,7 @@ function makeSkin(): THREE.MeshStandardMaterial {
         float n1 = vn3(sp_ * .6), n2 = mix(.5, vn3(sp_ * 2.1), aa2), n3 = mix(.5, vn3(sp_ * 6.5), aa3);
         float hgt = n1 * .5 + n2 * .33 + n3 * .17;
         float crack = smoothstep(.09, 0., abs(n2 - .5)) * smoothstep(.35, .65, n1) * aa2 * .4;
-        vec3 hide = mix(vec3(.34, .28, .23), vec3(.6, .5, .4), hgt);
+        vec3 hide = mix(vec3(.22, .19, .16), vec3(.44, .38, .31), hgt);
         hide = mix(hide, vec3(.5, .42, .33), smoothstep(.6, .9, n3) * .4);            // placche consumate
         hide *= 1. - crack * .55;
         float dusty = smoothstep(.1, .7, vWN.y) * (.45 + .55 * n1);
@@ -98,7 +98,7 @@ function segmentGeometry(): THREE.BufferGeometry {
       pos.push(Math.cos(a) * r, Math.sin(a) * r, t - 0.5);
       // gole scure, ventre (y<0) un po' più chiaro e liscio
       const groove = THREE.MathUtils.smoothstep(prof(t), 0.88, 1.0);
-      const k = 0.68 + 0.32 * groove + Math.max(0, -Math.sin(a)) * 0.08;
+      const k = 0.78 + 0.22 * groove + Math.max(0, -Math.sin(a)) * 0.08;
       col.push(k, k, k);
     }
   }
@@ -184,22 +184,25 @@ export function createWorm(scene: THREE.Scene) {
     }
     head.add(teeth);
   }
-  // tre labbra: chiuse fanno il muso a punta, aperte si rovesciano all'indietro e mostrano la carne e i denti
+  // tre labbra: chiuse fanno un muso a cupola; aprendosi ogni meridiano si piega attorno al bordo della bocca
+  // (la base resta attaccata al collare) e si arriccia all'indietro come un fiore, mostrando carne e denti.
   const lipFlesh = new THREE.MeshStandardMaterial({ color: 0xa8443a, roughness: 0.45, emissive: 0x3a0a03, emissiveIntensity: 0.4, side: THREE.BackSide });
-  const LIPS = 3, L = 2.3, HALF = Math.PI / LIPS;
-  const lips: THREE.Group[] = [];
+  const LIPS = 3, L = 1.35, HALF = Math.PI / LIPS, RIM = 1.08;
+  type Lip = { geo: THREE.BufferGeometry; base: Float32Array; teeth: THREE.InstancedMesh; tb: Float32Array };
+  const lips: Lip[] = [];
+  const lipRho = (u: number) => RIM * Math.pow(Math.cos((u * Math.PI) / 2), 0.75) + 0.02;
+  const lipZ = (u: number) => L * Math.sin((u * Math.PI) / 2);
   for (let k = 0; k < LIPS; k++) {
     const th = (k / LIPS) * Math.PI * 2 + Math.PI / 2;
-    const NU = 12, NV = 10;
-    const pos: number[] = [], idx: number[] = [], col: number[] = [];
+    const NU = 14, NV = 12;
+    const base: number[] = [], idx: number[] = [], col: number[] = [];
     for (let i = 0; i <= NU; i++)
       for (let j = 0; j <= NV; j++) {
         const u = i / NU, v = (j / NV) * 2 - 1;
-        const r = 1.1 * Math.pow(1 - u, 0.7) + 0.02;
-        const a = th + v * HALF * (1 - 0.05 * u);
-        const bulge = 1 + 0.14 * Math.sin(u * Math.PI);
-        pos.push(Math.cos(a) * r * bulge, Math.sin(a) * r * bulge, L * Math.pow(u, 0.85));
-        const ridge = 0.65 + 0.35 * Math.abs(Math.cos(u * Math.PI * 4)) * (1 - u * 0.5);
+        // bordi del labbro un po' più spessi e rialzati
+        const edge = Math.pow(Math.abs(v), 6) * 0.04;
+        base.push(th + v * HALF * 0.93, lipRho(u) * (1 + 0.05 * Math.sin(u * Math.PI)) + edge, lipZ(u));
+        const ridge = 0.62 + 0.38 * Math.abs(Math.cos(u * Math.PI * 5)) * (1 - u * 0.4);
         col.push(ridge, ridge, ridge);
       }
     for (let i = 0; i < NU; i++)
@@ -208,40 +211,61 @@ export function createWorm(scene: THREE.Scene) {
         idx.push(a0, b0, c0, b0, d0, c0);
       }
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array((base.length / 3) * 3), 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     geo.setIndex(idx);
-    geo.computeVertexNormals();
-    const piv = new THREE.Group();
-    const bx = Math.cos(th) * 1.1, by = Math.sin(th) * 1.1;
-    piv.position.set(bx, by, 0.02);
-    const inner = new THREE.Group();
-    inner.position.set(-bx, -by, 0);
     const outer = new THREE.Mesh(geo, skin);
     outer.castShadow = true;
+    outer.frustumCulled = false;
     const flesh = new THREE.Mesh(geo, lipFlesh);
-    flesh.scale.setScalar(0.985);
-    inner.add(outer, flesh);
-    // file di aghi sulla faccia interna
-    const tn = 5 * 9;
-    const tp = new THREE.InstancedMesh(needle, needleMat, tn);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), dirv = new THREE.Vector3();
+    flesh.frustumCulled = false;
+    // denti sulla faccia interna: 5 file di traverso, 8 lungo il labbro
+    const tn = 5 * 8;
+    const teeth = new THREE.InstancedMesh(needle, needleMat, tn);
+    teeth.frustumCulled = false;
+    const tb: number[] = [];
     for (let n = 0; n < tn; n++) {
-      const u = 0.08 + Math.floor(n / 5) * 0.095, v = ((n % 5) / 4) * 1.5 - 0.75;
-      const r = 1.1 * Math.pow(1 - u, 0.7) * 0.96;
-      const a = th + v * HALF;
-      const p3 = new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, L * Math.pow(u, 0.85));
-      dirv.set(-Math.cos(a), -Math.sin(a), -0.3).normalize();
-      q.setFromUnitVectors(up, dirv);
-      m.compose(p3, q, new THREE.Vector3(1.3, 0.42 - u * 0.3, 1.3));
-      tp.setMatrixAt(n, m);
+      const u = 0.08 + Math.floor(n / 5) * 0.1, v = ((n % 5) / 4) * 1.5 - 0.75;
+      tb.push(th + v * HALF, lipRho(u) * 0.94, lipZ(u), 0.4 - u * 0.25);
     }
-    inner.add(tp);
-    piv.add(inner);
-    piv.userData.axis = new THREE.Vector3(-Math.sin(th), Math.cos(th), 0);
-    head.add(piv);
-    lips.push(piv);
+    head.add(outer, flesh, teeth);
+    lips.push({ geo, base: new Float32Array(base), teeth, tb: new Float32Array(tb) });
   }
+  let lipOpen = -1;
+  const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), tUp = new THREE.Vector3(0, 1, 0), tDir = new THREE.Vector3(), tP = new THREE.Vector3(), tS = new THREE.Vector3();
+  function shapeLips(open: number) {
+    if (Math.abs(open - lipOpen) < 0.004) return;
+    lipOpen = open;
+    const phi = open * 0.95;
+    for (const lp of lips) {
+      const pos = lp.geo.attributes.position as THREE.BufferAttribute;
+      const arr = pos.array as Float32Array;
+      for (let i = 0; i < lp.base.length / 3; i++) {
+        const a = lp.base[i * 3], rho = lp.base[i * 3 + 1], z = lp.base[i * 3 + 2];
+        const ph = phi * (0.75 + 0.45 * (z / L)); // più verso la punta, più si arriccia
+        const dr = rho - RIM, c = Math.cos(ph), sn = Math.sin(ph);
+        const r2 = RIM + dr * c + z * sn, z2 = -dr * sn + z * c;
+        arr[i * 3] = Math.cos(a) * r2; arr[i * 3 + 1] = Math.sin(a) * r2; arr[i * 3 + 2] = z2;
+      }
+      pos.needsUpdate = true;
+      lp.geo.computeVertexNormals();
+      for (let n = 0; n < lp.tb.length / 4; n++) {
+        const a = lp.tb[n * 4], rho = lp.tb[n * 4 + 1], z = lp.tb[n * 4 + 2], len = lp.tb[n * 4 + 3];
+        const ph = phi * (0.75 + 0.45 * (z / L));
+        const dr = rho - RIM, c = Math.cos(ph), sn = Math.sin(ph);
+        const r2 = RIM + dr * c + z * sn, z2 = -dr * sn + z * c;
+        // direzione: verso l'asse e un po' indietro, ruotata con il labbro
+        const d0 = -1, dz0 = -0.3;
+        const dr2 = d0 * c + dz0 * sn, dz2 = -d0 * sn + dz0 * c;
+        tDir.set(Math.cos(a) * dr2, Math.sin(a) * dr2, dz2).normalize();
+        tq.setFromUnitVectors(tUp, tDir);
+        tm.compose(tP.set(Math.cos(a) * r2, Math.sin(a) * r2, z2), tq, tS.set(1.3, len, 1.3));
+        lp.teeth.setMatrixAt(n, tm);
+      }
+      lp.teeth.instanceMatrix.needsUpdate = true;
+    }
+  }
+  shapeLips(0);
 
   // sabbia spostata: punti (x, z, raggio, altezza, età) che il terreno solleva nello shader
   type Bump = { x: number; z: number; r: number; h: number; age: number; life: number };
@@ -487,9 +511,7 @@ export function createWorm(scene: THREE.Scene) {
     tmpM.lookAt(fwd.set(0, 0, 0), d3.copy(s.dir).negate(), up);
     head.quaternion.setFromRotationMatrix(tmpM);
     head.scale.setScalar(s.R);
-    for (const p of lips) {
-      p.quaternion.setFromAxisAngle(p.userData.axis as THREE.Vector3, s.mouth * 1.4 + Math.sin(wiggle * 1.3) * 0.05 * s.mouth);
-    }
+    shapeLips(s.mouth);
     throatMat.emissiveIntensity = 0.1 + s.mouth * 0.9;
     fleshMat.emissiveIntensity = 0.15 + s.mouth * 0.5;
   }
@@ -512,12 +534,12 @@ export function createWorm(scene: THREE.Scene) {
     const g = heightAt(s.pos.x, s.pos.z);
     const under = g - s.pos.y - cruise();
     // in crociera il dosso è pieno; giù in profondità sparisce quasi (solo un fremito)
-    const k = s.air ? 0 : THREE.MathUtils.clamp(1 - under / (s.R * 2.2), 0.12, 1);
+    const k = s.air ? 0 : THREE.MathUtils.clamp(1 - under / (s.R * 6), 0.4, 1);
     const sk = s.R / 7;
     bumpDist += moved;
     if (!s.air && bumpDist > s.R * 0.8) {
       bumpDist = 0;
-      bumps.push({ x: s.pos.x, z: s.pos.z, r: s.R * 1.6, h: (0.8 + (s.rising ? 1.5 * s.power : 0)) * k * sk, age: 0, life: 6 });
+      bumps.push({ x: s.pos.x, z: s.pos.z, r: s.R * 1.9, h: (2.6 + (s.rising ? 2 * s.power : 0)) * k * sk, age: 0, life: 7 });
       if (bumps.length > 40) bumps.shift();
     }
     return k;
@@ -534,7 +556,7 @@ export function createWorm(scene: THREE.Scene) {
     if (headK > 0.02 && !s.air) {
       // in risalita la sabbia si gonfia sempre di più sopra la testa
       const near = s.rising ? THREE.MathUtils.clamp(1 - (heightAt(s.pos.x, s.pos.z) - s.pos.y) / (s.R * 5), 0, 1) : 0;
-      out[n++].set(s.pos.x + s.dir.x * s.R, s.pos.z + s.dir.z * s.R, s.R * (1.6 + near * 0.8), (1.3 + near * (3 + 4 * s.power)) * Math.max(headK, near) * sk);
+      out[n++].set(s.pos.x + s.dir.x * s.R, s.pos.z + s.dir.z * s.R, s.R * (2 + near * 0.8), (4 + near * (3 + 4 * s.power)) * Math.max(headK, near) * sk);
       if (near > 0.4) out[n++].set(s.pos.x + s.dir.x * s.R * 2, s.pos.z + s.dir.z * s.R * 2, s.R * 0.9, -(near - 0.4) * 4 * sk);
     }
     for (let i = bumps.length - 1; i >= 0 && n < out.length; i--) {
