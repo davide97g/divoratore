@@ -15,6 +15,7 @@ import { createPrey, INFO, type Ent } from './prey';
 import { findStart, heightAt, rockAt } from './world';
 import * as A from './audio';
 import * as S from './scores';
+import { createMissions, levelFor, perksFor, LEVELS, type Perks } from './fun';
 
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -133,7 +134,7 @@ function adaptQuality(ms: number, t: number) {
 // ---------- mondo ----------
 const terrain = createTerrain(scene, RADIUS);
 const fx = createFx(scene);
-const worm = createWorm(scene, terrain.material);
+const worm = createWorm(scene);
 const prey = createPrey(scene, fx, envTex);
 const W = worm.s;
 
@@ -149,12 +150,28 @@ let storm = 0, stormPhase: 'calm' | 'rise' | 'full' | 'fall' = 'calm', stormT = 
 const wind = new THREE.Vector2(0.8, 0.6).normalize();
 let shake = 0, fovKick = 0, deadT = 0;
 let cause = '';
+const missions = createMissions();
+let xp = 0, level = 1, perks: Perks = perksFor(1);
+let timeScale = 1, slowT = 0, goldenT = 80;
+let tut = localStorage.getItem('divoratore-tut') === '1' || BOT ? -1 : 0; // passo del tutorial, -1 = fatto
+let headK = 0;
+function applyPerks() {
+  perks = perksFor(level);
+  W.jumpK = perks.jump;
+  W.speedK = perks.speed;
+  W.chargeK = perks.charge;
+}
+function vibrate(ms: number | number[]) {
+  try { navigator.vibrate?.(ms); } catch { /* niente */ }
+}
 
 function resetGame() {
   prey.clear();
   const st = findStart();
   worm.reset(st.x, st.z, Math.random() * 6.28);
   score = 0; hunger = 100; elapsed = 0; bestCombo = 0; eatenTotal = 0; harvesters = 0; combo = 0; breachPts = 0;
+  xp = 0; level = 1; applyPerks(); missions.reset(); goldenT = q.has('golden') ? 3 : 80; timeScale = 1; slowT = 0;
+  stormPhase = 'calm'; storm = 0; stormT = q.has('storm') ? 0 : 75 + Math.random() * 30;
   terrain.update(W.pos.x, W.pos.z, 0);
   camPos.set(W.pos.x - Math.sin(W.yaw) * 60, W.pos.y + 50, W.pos.z - Math.cos(W.yaw) * 60);
   // qualche preda vicina per cominciare subito
@@ -262,6 +279,7 @@ S.board(10).then((b) => ($('tboard').innerHTML = boardHtml(b, true)));
 
 function start() {
   A.unlockAudio();
+  A.startMusic();
   if (nickIn.value.trim() !== (S.player().nick || '')) S.setNick(nickIn.value);
   $('title').hidden = true;
   $('over').hidden = true;
@@ -272,9 +290,41 @@ function start() {
   mode = 'play';
   canvas.focus();
   banner('Il Divoratore', 'si sveglia');
+  if (tut === 0) setTimeout(() => tutorial(0), 1800);
 }
 $('play').addEventListener('click', start);
 $('again').addEventListener('click', start);
+
+function slow(sec: number) {
+  timeScale = 0.25;
+  slowT = sec;
+  fovKick = 14;
+}
+function win(reward: number, text: string) {
+  score += reward;
+  hunger = Math.min(100, hunger + 15);
+  pop(`✔ ${text}  +${fmt(reward)}`, 'spice');
+  A.sCombo(10);
+}
+// tutorial: tre passi, una volta sola (poi localStorage)
+const TUT = [
+  { t: 'Tieni premuto', s: hasPad ? 'EMERGI per caricare' : 'Spazio per caricare' },
+  { t: 'Ora lascia!', s: 'e il Divoratore emerge' },
+  { t: 'Le prede sono sul radar', s: 'il quadrato arancio è una mietitrice: mangiala' },
+];
+function tutorial(stepN: number) {
+  if (tut < 0 || mode !== 'play') return;
+  tut = stepN;
+  if (stepN >= TUT.length) {
+    tut = -1;
+    localStorage.setItem('divoratore-tut', '1');
+    $('tut').hidden = true;
+    return;
+  }
+  $('tutt').textContent = TUT[stepN].t;
+  $('tuts').textContent = TUT[stepN].s;
+  $('tut').hidden = false;
+}
 
 function gameOver(why: string) {
   if (mode !== 'play') return;
@@ -290,7 +340,7 @@ async function showOver() {
   $('ocause').textContent = cause;
   $('ofinal').textContent = fmt(score);
   $('orec').textContent = rec && score > 0 ? 'Nuovo record!' : `Record: ${fmt(best)}`;
-  $('ostats').innerHTML = `<span>Divorati <b>${eatenTotal}</b></span><span>Mietitrici <b>${harvesters}</b></span><span>Boccone max <b>×${bestCombo}</b></span><span>Tempo <b>${Math.floor(elapsed / 60)}:${String(Math.floor(elapsed % 60)).padStart(2, '0')}</b></span>`;
+  $('ostats').innerHTML = `<span>Divorati <b>${eatenTotal}</b></span><span>Mietitrici <b>${harvesters}</b></span><span>Boccone max <b>×${bestCombo}</b></span><span>Livello <b>${level}</b></span><span>Tempo <b>${Math.floor(elapsed / 60)}:${String(Math.floor(elapsed % 60)).padStart(2, '0')}</b></span>`;
   $('oboard').innerHTML = '<div class="rules">Classifica…</div>';
   $('over').hidden = false;
   $('hud').hidden = true;
@@ -394,7 +444,7 @@ function updateStorm(dt: number) {
 const hv = new THREE.Vector3();
 function tryEat() {
   if (!W.air || W.mouth < 0.45) return;
-  const reach = W.R * 1.55;
+  const reach = W.R * 1.55 * perks.reach;
   for (const e of [...prey.ents]) {
     if (e.state === 'gone' || e.state === 'eaten') continue;
     const inf = INFO[e.kind];
@@ -411,10 +461,24 @@ function tryEat() {
 function eat(e: Ent, cy: number) {
   const inf = INFO[e.kind];
   e.state = 'eaten';
+  if (e.kind === 'mine') {
+    // carica sonica in bocca: esplode
+    fx.explosion(e.x, cy, e.z, 1.6);
+    fx.sandBurst(e.x, e.z, 1);
+    A.sBoom();
+    A.sRock();
+    hunger += inf.food;
+    W.stun = 1.2;
+    shake = Math.max(shake, 1.8);
+    vibrate([80, 40, 120]);
+    pop('CARICA SONICA! −22', 'bad');
+    prey.remove(e);
+    return;
+  }
   combo++;
   eatenTotal++;
   const mult = (1 + 0.5 * (combo - 1)) * multiplier();
-  const pts = inf.pts * mult;
+  const pts = inf.pts * mult * (e.golden ? 3 : 1);
   score += pts;
   breachPts += pts;
   hunger = Math.min(100, hunger + inf.food);
@@ -427,7 +491,8 @@ function eat(e: Ent, cy: number) {
     A.sCrunch(true);
     A.sBoom();
     shake = Math.max(shake, 1.4);
-    pop('MIETITRICE DIVORATA!', 'spice');
+    pop(e.golden ? 'MIETITRICE D\'ORO!' : 'MIETITRICE DIVORATA!', 'spice');
+    slow(0.85);
     // se era appesa, il trasportatore se ne va da solo
   } else if (e.kind === 'carrier') {
     fx.explosion(e.x, cy, e.z, 2);
@@ -435,6 +500,7 @@ function eat(e: Ent, cy: number) {
     A.sBoom();
     shake = Math.max(shake, 1.6);
     pop('TRASPORTATORE IN BOCCA!', 'spice');
+    slow(0.85);
     if (e.target && e.target.state === 'lift') e.target.carrier = e;
   } else if (e.kind === 'truck' || e.kind === 'drone') {
     fx.explosion(e.x, cy, e.z, 0.7);
@@ -445,6 +511,19 @@ function eat(e: Ent, cy: number) {
   }
   if (combo >= 2) A.sCombo(combo);
   pop(`+${fmt(pts)}${combo >= 2 ? `  ×${(1 + 0.5 * (combo - 1)).toLocaleString('it-IT')}` : ''}`, 'small');
+  vibrate(e.kind === 'harvester' || e.kind === 'carrier' ? [60, 30, 140] : 30);
+  // livelli
+  xp += inf.mass + (e.kind === 'walker' ? 0.25 : 0);
+  const nl = levelFor(xp);
+  if (nl > level) {
+    level = nl;
+    applyPerks();
+    banner(`Livello ${level}`, LEVELS[level - 1].perk);
+    A.sCombo(8);
+  }
+  // obiettivi
+  for (const m of missions.eat({ kind: e.kind, combo, night: nightK > 0.5, storm: storm > 0.6, golden: !!e.golden }, { peak: W.peak - heightAt(W.pos.x, W.pos.z), airCombo: combo })) win(m.def.reward, m.def.text(m.def.n));
+  if (tut === 2) tutorial(3);
   prey.remove(e);
 }
 
@@ -516,6 +595,7 @@ function drawRadar(t: number) {
     switch (e.kind) {
       case 'harvester':
         rx.fillStyle = e.state === 'alert' || e.state === 'lift' ? (Math.sin(t * 12) > 0 ? '#e5432f' : '#e2702a') : '#e2702a';
+        if (e.golden) rx.fillStyle = Math.sin(t * 8) > 0 ? '#ffc23a' : '#fff0a0';
         rx.fillRect(px - 9, py - 9, 18, 18);
         rx.strokeStyle = '#2a1d14'; rx.lineWidth = 3; rx.strokeRect(px - 9, py - 9, 18, 18);
         break;
@@ -535,6 +615,12 @@ function drawRadar(t: number) {
         rx.beginPath(); rx.arc(px, py, 4 + ph * 14, 0, Math.PI * 2); rx.stroke();
         break;
       }
+      case 'hunter':
+        rx.fillStyle = '#b8321e'; rx.beginPath(); rx.moveTo(px, py - 7); rx.lineTo(px + 7, py); rx.lineTo(px, py + 7); rx.lineTo(px - 7, py); rx.fill();
+        break;
+      case 'mine':
+        rx.strokeStyle = '#b8321e'; rx.lineWidth = 3; rx.beginPath(); rx.moveTo(px - 5, py - 5); rx.lineTo(px + 5, py + 5); rx.moveTo(px + 5, py - 5); rx.lineTo(px - 5, py + 5); rx.stroke();
+        break;
       case 'drone':
         rx.fillStyle = '#5a6a7a'; rx.beginPath(); rx.moveTo(px, py - 8); rx.lineTo(px + 7, py + 6); rx.lineTo(px - 7, py + 6); rx.fill();
         break;
@@ -590,7 +676,9 @@ function frame(now: number) {
   last = now;
   adaptQuality(ms, now);
   const dt = Math.max(0, Math.min(1 / 20, ms / 1000));
-  step(dt);
+  if (slowT > 0) { slowT -= dt; if (slowT <= 0) timeScale = 1; }
+  else timeScale += (1 - timeScale) * Math.min(1, dt * 4);
+  step(dt * timeScale);
   composer.render();
   requestAnimationFrame(frame);
 }
@@ -627,10 +715,15 @@ function step(dt: number) {
     A.sBreach(p);
     shake = Math.max(shake, 0.5 + ev.breach);
     fovKick = 6 + ev.breach * 8;
+    worm.crater(W.pos.x, W.pos.z, p);
+    vibrate(40 + Math.round(ev.breach * 60));
+    if (tut === 0 || tut === 1) tutorial(2);
   }
   if (ev.dive !== undefined) {
     fx.sandBurst(W.pos.x, W.pos.z, ev.dive * 0.8, W.inSpice);
     A.sDive(ev.dive);
+    worm.crater(W.pos.x, W.pos.z, ev.dive * 0.8);
+    if (mode === 'play') for (const m of missions.value({ peak: W.peak - heightAt(W.pos.x, W.pos.z), airCombo: combo })) win(m.def.reward, m.def.text(m.def.n));
     shake = Math.max(shake, 0.4 * ev.dive);
     if (combo >= 2 && mode === 'play') {
       const words = ['', '', 'BOCCONE DOPPIO', 'BOCCONE TRIPLO', 'ABBUFFATA', 'BANCHETTO', 'CARESTIA PER LORO'];
@@ -653,7 +746,31 @@ function step(dt: number) {
 
   if (mode === 'play') {
     tryEat();
-    const decay = Math.min(3.2, 1.35 + elapsed * 0.006) * (1 - W.inSpice * 0.6) * (q.has('starve') ? 20 : 1);
+    if (tut === 0 && W.charge > 0.55) tutorial(1);
+    missions.tick(dt);
+    // cariche soniche: passarci vicino sotto la sabbia le fa scoppiare
+    for (const e of [...prey.ents]) {
+      if (e.kind !== 'mine' || W.air) continue;
+      if (Math.hypot(e.x - W.pos.x, e.z - W.pos.z) < W.R + 5) {
+        fx.explosion(e.x, e.y + 1, e.z, 1.2);
+        fx.sandBurst(e.x, e.z, 0.9);
+        A.sBoom();
+        hunger -= 15;
+        W.stun = 1;
+        W.charge = 0;
+        shake = Math.max(shake, 1.5);
+        vibrate([80, 40, 120]);
+        pop('CARICA SONICA! −15', 'bad');
+        prey.remove(e);
+      }
+    }
+    // mietitrice d'oro
+    goldenT -= dt;
+    if (goldenT <= 0) {
+      goldenT = 100 + Math.random() * 40;
+      if (prey.spawnGolden(W.pos.x, W.pos.z)) { banner("Mietitrice d'oro!", 'punti ×3 · scortata dai cacciatori'); A.sSiren(1); }
+    }
+    const decay = Math.min(3, 1.15 + elapsed * 0.005) * (1 - W.inSpice * 0.6) * perks.hunger * (q.has('starve') ? 20 : 1);
     hunger -= decay * dt;
     if (W.inSpice > 0.5 && !W.air) hunger = Math.min(100, hunger + dt * 0.6);
     if (hunger <= 0) { hunger = 0; gameOver('Il Divoratore muore di fame e torna a dormire'); }
@@ -687,6 +804,10 @@ function step(dt: number) {
 
   if (storm > 0.05) fx.storm(camera.position.x + wind.x * -40, camera.position.y, camera.position.z + wind.y * -40, storm, wind.x, wind.y);
   fx.update(dt);
+  headK = worm.updateBumps(dt, W.speed * dt);
+  worm.fillTrail(sandUniforms.uTrail.value, headK);
+  if (!W.air && (mode === 'play' || mode === 'title')) shake = Math.max(shake, W.charge * 0.35 * headK);
+  A.musicIntensity(mode === 'play' ? 0.3 + W.charge * 0.35 + storm * 0.25 + Math.min(0.3, combo * 0.1) + (hunger < 25 ? 0.2 : 0) : 0.15);
   terrain.update(W.pos.x, W.pos.z, 2);
 
   // ombre attorno al verme
@@ -698,6 +819,11 @@ function step(dt: number) {
   // HUD
   if (mode === 'play' || mode === 'dying') {
     $('pts').textContent = fmt(score);
+    $('lvl').textContent = `Lv ${level}`;
+    const nx = LEVELS[level]?.xp, cur = LEVELS[level - 1].xp;
+    $('xpbar').style.width = nx ? `${((xp - cur) / (nx - cur)) * 100}%` : '100%';
+    const mh = missions.active.map((m) => `<div class="mis${m.done ? ' done' : ''}"><div class="mt">${m.def.text(m.def.n)}</div><div class="mr">${m.done ? 'fatto! +' + fmt(m.def.reward) : `${Math.min(m.got, m.def.n)} / ${m.def.n}`}</div></div>`).join('');
+    if ($('missions').innerHTML !== mh) $('missions').innerHTML = mh;
     $('best').textContent = `record ${fmt(Math.max(best, score))}`;
     $('hbar').style.width = `${hunger}%`;
     const hu = $('hunger');

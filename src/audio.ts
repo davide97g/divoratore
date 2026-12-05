@@ -218,3 +218,118 @@ export function sWarn() {
   tone(220, 0.2, 0.2, 'square');
   tone(180, 0.25, 0.2, 'square', 1, 0.22);
 }
+
+// ---------- musica: tamburi tribali generati, che salgono con la carica, la tempesta e le abbuffate ----------
+// Re frigio, 92 BPM: drone basso continuo, tamburo grave, tom, sonaglio, battito di mani e un ostinato pizzicato.
+const BPM = 92;
+const STEP = 60 / BPM / 4; // sedicesimi
+const SCALE = [0, 1, 3, 5, 7, 8, 10]; // frigio
+const ROOT = 146.83; // Re3
+let musicOn = false;
+let musGain: GainNode;
+let nextT = 0, stepN = 0;
+let intensity = 0.2, targetI = 0.2;
+let droneF: BiquadFilterNode;
+const RIFF = [0, -1, 2, -1, 1, -1, 0, 3, -1, 2, -1, 4, 3, -1, 1, -1];
+
+function drum(t: number, f0: number, f1: number, dur: number, g: number) {
+  const o = ctx!.createOscillator();
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.8);
+  const gg = ctx!.createGain();
+  gg.gain.setValueAtTime(g, t);
+  gg.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(gg).connect(musGain);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+function hiss(t: number, freq: number, dur: number, g: number, type: BiquadFilterType = 'highpass') {
+  const s = ctx!.createBufferSource();
+  s.buffer = noiseBuf;
+  const f = ctx!.createBiquadFilter();
+  f.type = type;
+  f.frequency.value = freq;
+  const gg = ctx!.createGain();
+  gg.gain.setValueAtTime(g, t);
+  gg.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(f).connect(gg).connect(musGain);
+  s.start(t, Math.random() * 2);
+  s.stop(t + dur + 0.02);
+}
+function pluck(t: number, deg: number, g: number) {
+  const oct = Math.floor(deg / 7), d = ((deg % 7) + 7) % 7;
+  const f = ROOT * Math.pow(2, (SCALE[d] + oct * 12) / 12);
+  const o = ctx!.createOscillator();
+  o.type = 'triangle';
+  o.frequency.value = f;
+  const o2 = ctx!.createOscillator();
+  o2.type = 'sawtooth';
+  o2.frequency.value = f * 1.003;
+  const lp = ctx!.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(2400, t);
+  lp.frequency.exponentialRampToValueAtTime(400, t + 0.3);
+  const gg = ctx!.createGain();
+  gg.gain.setValueAtTime(g, t);
+  gg.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+  o.connect(lp);
+  o2.connect(lp);
+  lp.connect(gg).connect(musGain);
+  o.start(t); o2.start(t);
+  o.stop(t + 0.5); o2.stop(t + 0.5);
+}
+
+function schedule() {
+  if (!ctx || !musicOn) return;
+  intensity += (targetI - intensity) * 0.08;
+  const I = intensity;
+  while (nextT < ctx.currentTime + 0.12) {
+    const t = nextT, s = stepN % 16, bar = Math.floor(stepN / 16);
+    // tamburo grave: 1, 3 e una sincope
+    if (s === 0 || s === 8 || (s === 11 && I > 0.35)) drum(t, 95, 42, 0.45, 0.55);
+    // tom medi che si infittiscono
+    if (I > 0.25 && (s === 6 || s === 14)) drum(t, 190, 120, 0.22, 0.22);
+    if (I > 0.5 && (s === 3 || s === 10 || s === 13)) drum(t, 260, 170, 0.16, 0.16);
+    if (I > 0.75 && s % 2 === 1) drum(t, 330, 220, 0.1, 0.08);
+    // sonaglio sugli ottavi (sedicesimi quando sale)
+    if (I > 0.3 && (s % 2 === 0 || I > 0.65)) hiss(t, 6000, 0.06, (s % 4 === 2 ? 0.07 : 0.04) * Math.min(1, I * 1.5));
+    // battito sul 2 e sul 4
+    if (I > 0.55 && (s === 4 || s === 12)) hiss(t, 1400, 0.14, 0.12, 'bandpass');
+    // ostinato
+    if (I > 0.42 && RIFF[s] >= 0) pluck(t, RIFF[s] + (bar % 4 === 3 ? 2 : 0), 0.05 + 0.04 * I);
+    nextT += STEP;
+    stepN++;
+  }
+  droneF.frequency.setTargetAtTime(220 + I * 700, ctx.currentTime, 0.5);
+}
+
+export function startMusic() {
+  if (!ctx || musicOn) return;
+  musicOn = true;
+  musGain = ctx.createGain();
+  musGain.gain.value = 0.55;
+  musGain.connect(master);
+  // drone: Re e La gravi, stonati, nel passa-basso che respira
+  droneF = ctx.createBiquadFilter();
+  droneF.type = 'lowpass';
+  droneF.frequency.value = 260;
+  droneF.Q.value = 2;
+  const dg = ctx.createGain();
+  dg.gain.value = 0.05;
+  for (const [f, d] of [[73.42, 0], [73.42, 4], [110, -3], [36.71, 0]] as const) {
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.value = f;
+    o.detune.value = d;
+    o.connect(droneF);
+    o.start();
+  }
+  droneF.connect(dg).connect(musGain);
+  nextT = ctx.currentTime + 0.1;
+  setInterval(schedule, 30);
+}
+
+/** 0..1: quanto spinge la musica. */
+export function musicIntensity(i: number) {
+  targetI = Math.max(0, Math.min(1, i));
+}

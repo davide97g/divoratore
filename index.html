@@ -80,6 +80,19 @@
       #banner .s { display: inline-block; margin-top: 8px; font-weight: 900; background: var(--paper); border: 3px solid var(--ink); border-radius: 12px; padding: 4px 12px; box-shadow: var(--shadow); }
       #banner.show { animation: ban 3.2s ease-out forwards; }
       @keyframes ban { 0% { opacity: 0; transform: translate(-50%, -20px) scale(.8); } 10% { opacity: 1; transform: translate(-50%, 0) scale(1.05); } 18% { transform: translate(-50%, 0) scale(1); } 85% { opacity: 1; } 100% { opacity: 0; } }
+      .lv { display: flex; gap: 6px; align-items: center; margin-top: 4px; font-family: var(--head); font-size: 13px; }
+      .lv .bar.xp { flex: 1; height: 7px; margin: 0; border-width: 1.5px; min-width: 50px; }
+      .lv .bar.xp i { background: linear-gradient(#ffb35a, var(--spice)); width: 0; }
+      .missions { display: grid; gap: 6px; width: min(240px, 40vw); justify-items: stretch; }
+      .mis { background: var(--paper); border: 3px solid var(--ink); border-radius: 12px; box-shadow: 0 3px 0 var(--ink); padding: 4px 9px 5px; animation: slin .35s ease-out; text-align: left; }
+      .mis .mt { font-size: 12px; font-weight: 900; line-height: 1.2; }
+      .mis .mr { font-size: 10.5px; font-weight: 800; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+      .mis.done { background: #dcffd4; animation: pulse .4s ease-in-out 2 alternate; }
+      .mis.done .mr { color: #2e8a3c; font-weight: 900; }
+      #tut { position: fixed; z-index: 7; left: 50%; bottom: calc(24% + var(--pad)); transform: translateX(-50%); pointer-events: none; text-align: center; background: var(--paper); border: 4px solid var(--ink); border-radius: 18px; box-shadow: var(--shadow); padding: 8px 18px 10px; animation: bob 1s ease-in-out infinite alternate; max-width: 90vw; }
+      #tut .t { font-family: var(--head); font-size: clamp(20px, 4vw, 30px); color: var(--spice); line-height: 1.05; }
+      #tut .s { font-weight: 900; font-size: 14px; }
+      @keyframes bob { to { transform: translate(-50%, -6px); } }
       #vign { position: fixed; inset: 0; bottom: var(--pad); z-index: 4; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, rgba(160, 40, 20, .55)); opacity: 0; transition: opacity .3s; }
 
       /* schermate */
@@ -140,6 +153,12 @@
         .hunger { grid-column: 1 / -1; grid-row: 2; width: 100%; }
         .score { min-width: 0; }
         .clock .nm { font-size: 14px; }
+        .missions { position: fixed; left: var(--side); right: calc(var(--side-r) + 104px); bottom: calc(var(--pad) + 10px); width: auto; grid-template-columns: 1fr 1fr; gap: 5px; }
+        .mis { padding: 3px 7px 4px; border-width: 2px; border-radius: 10px; box-shadow: 0 2px 0 var(--ink); }
+        .mis .mt { font-size: 10.5px; }
+        .mis .mr { font-size: 9.5px; }
+        #banner { top: 34%; }
+        #pops { top: 46%; }
       }
     </style>
   </head>
@@ -147,7 +166,7 @@
     <canvas id="c" tabindex="0"></canvas>
     <div id="vign"></div>
     <div class="hud" id="hud" hidden>
-      <div class="chip score"><div class="lbl">Punti</div><div class="big" id="pts">0</div><div class="sub" id="best">record 0</div></div>
+      <div class="chip score"><div class="lbl">Punti</div><div class="big" id="pts">0</div><div class="sub" id="best">record 0</div><div class="lv"><span id="lvl">Lv 1</span><div class="bar xp"><i id="xpbar"></i></div></div></div>
       <div class="chip hunger" id="hunger">
         <div class="row"><span class="lbl">Sazietà</span><span class="st" id="mult"></span></div>
         <div class="bar"><i id="hbar"></i></div>
@@ -157,11 +176,13 @@
         <div class="chip clock"><div class="ic" id="sunic"></div><div><div class="nm" id="clock">Mattina</div><div class="bn" id="clockb"></div></div></div>
         <div class="chip event" id="event" hidden></div>
         <button class="mute" id="mute" aria-label="Audio">🔊</button>
+        <div class="missions" id="missions"></div>
       </div>
     </div>
     <canvas id="radar" width="300" height="300" hidden></canvas>
     <div class="help" id="help" hidden><b>A</b> <b>D</b> gira · tieni <b>Spazio</b> per caricare, rilascia per emergere</div>
     <div id="pops"></div>
+    <div id="tut" hidden><div class="t" id="tutt"></div><div class="s" id="tuts"></div></div>
     <div id="banner"><div class="t" id="bt"></div><div class="s" id="bs"></div></div>
 
     <div class="screen" id="title">

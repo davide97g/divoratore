@@ -1,4 +1,4 @@
-// Il Divoratore: testa con tre mascelle a petalo e corone di denti, corpo ad anelli che segue la scia della testa.
+// Il Divoratore: testa con quattro mascelle a petalo e corone di denti, corpo ad anelli che segue la scia della testa.
 // Sotto la sabbia il corpo è nascosto dal terreno (davvero sotto): si vedono solo il dosso e gli spruzzi.
 // Emergere: tieni premuto (carica), rilascia = balzo; il corpo segue la stessa traiettoria e disegna l'arco.
 import * as THREE from 'three';
@@ -34,7 +34,7 @@ function segmentGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-export function createWorm(scene: THREE.Scene, sandMat: THREE.Material) {
+export function createWorm(scene: THREE.Scene) {
   const skin = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.05 });
   const segs = new THREE.InstancedMesh(segmentGeometry(), skin, MAX_SEG);
   segs.castShadow = true;
@@ -50,67 +50,98 @@ export function createWorm(scene: THREE.Scene, sandMat: THREE.Material) {
   );
   collar.castShadow = true;
   head.add(collar);
-  const petalMat = new THREE.MeshStandardMaterial({ color: 0x7d6a58, roughness: 0.78, side: THREE.DoubleSide });
-  const innerMat = new THREE.MeshStandardMaterial({ color: 0x5a2a22, roughness: 0.6, emissive: 0x3a0c04, side: THREE.DoubleSide });
+  // quattro mascelle a petalo: chiuse fanno il muso a punta, aperte si rovesciano all'indietro come un fiore
+  // (si vedono anche da dietro) e mostrano la carne e le file di denti
+  const petalMat = new THREE.MeshStandardMaterial({ color: 0x7a6553, roughness: 0.8, side: THREE.FrontSide });
+  const fleshMat = new THREE.MeshStandardMaterial({ color: 0xb0483a, roughness: 0.45, emissive: 0x5a1004, emissiveIntensity: 0.6, side: THREE.BackSide });
+  const toothMat = new THREE.MeshStandardMaterial({ color: 0xf2e6cc, roughness: 0.35 });
+  const PETALS = 4, L = 2.5, HALF = Math.PI / PETALS;
   const petals: THREE.Group[] = [];
-  for (let k = 0; k < 3; k++) {
-    const th = (k / 3) * Math.PI * 2;
+  const toothGeo = new THREE.ConeGeometry(0.07, 0.42, 6);
+  for (let k = 0; k < PETALS; k++) {
+    const th = (k / PETALS) * Math.PI * 2;
+    // superficie del petalo: u lungo (0 = bordo del collare, 1 = punta), v di traverso
+    const NU = 10, NV = 8;
+    const pos: number[] = [], idx: number[] = [], col: number[] = [];
+    for (let i = 0; i <= NU; i++)
+      for (let j = 0; j <= NV; j++) {
+        const u = i / NU, v = j / NV * 2 - 1;
+        const r = 1.08 * Math.pow(1 - u, 0.75) + 0.02;
+        const a = th + v * HALF * (1 - 0.08 * u);
+        const bulge = 1 + 0.12 * Math.sin(u * Math.PI);
+        pos.push(Math.cos(a) * r * bulge, Math.sin(a) * r * bulge, L * Math.pow(u, 0.9));
+        const ridge = 0.75 + 0.25 * Math.cos(v * Math.PI * 2.5) * (1 - u);
+        col.push(ridge, ridge, ridge);
+      }
+    for (let i = 0; i < NU; i++)
+      for (let j = 0; j < NV; j++) {
+        const a0 = i * (NV + 1) + j, b0 = a0 + 1, c0 = a0 + NV + 1, d0 = c0 + 1;
+        idx.push(a0, c0, b0, b0, c0, d0);
+      }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
     const piv = new THREE.Group();
-    piv.position.set(Math.cos(th) * 1.05, Math.sin(th) * 1.05, 0.1);
-    const geo = new THREE.ConeGeometry(1.05, 2.1, 14, 4, true, th - Math.PI / 3 + 0.03 + Math.PI / 2, (Math.PI * 2) / 3 - 0.06);
-    geo.rotateX(Math.PI / 2); // punta in avanti (+Z)
-    geo.translate(0, 0, 1.05);
-    // la Cone ha thetaStart misurato da +Z verso X: compensato sopra con +PI/2 e il giro su X
-    const outer = new THREE.Mesh(geo, petalMat);
-    const inner = new THREE.Mesh(geo, innerMat);
-    inner.scale.setScalar(0.94);
+    const bx = Math.cos(th) * 1.08, by = Math.sin(th) * 1.08;
+    piv.position.set(bx, by, 0.05);
+    const inner = new THREE.Group();
+    inner.position.set(-bx, -by, 0);
+    const outer = new THREE.Mesh(geo, petalMat.clone());
+    (outer.material as THREE.MeshStandardMaterial).vertexColors = true;
     outer.castShadow = true;
-    outer.position.set(-Math.cos(th) * 1.05, -Math.sin(th) * 1.05, 0);
-    inner.position.copy(outer.position);
-    piv.add(outer, inner);
+    const flesh = new THREE.Mesh(geo, fleshMat);
+    flesh.scale.setScalar(0.985);
+    inner.add(outer, flesh);
+    // denti sulla faccia interna, rivolti verso l'asse
+    const tn = 14;
+    const teethP = new THREE.InstancedMesh(toothGeo, toothMat, tn);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), dirv = new THREE.Vector3();
+    for (let n = 0; n < tn; n++) {
+      const u = 0.12 + (n % 7) * 0.11, v = n < 7 ? -0.45 : 0.45;
+      const r = 1.08 * Math.pow(1 - u, 0.75) * 0.97;
+      const a = th + v * HALF;
+      const p3 = new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, L * Math.pow(u, 0.9));
+      dirv.set(-Math.cos(a), -Math.sin(a), 0.5).normalize();
+      q.setFromUnitVectors(up, dirv);
+      const sc = 1.3 - u * 0.8;
+      m.compose(p3, q, new THREE.Vector3(sc, sc, sc));
+      teethP.setMatrixAt(n, m);
+    }
+    inner.add(teethP);
+    piv.add(inner);
     piv.userData.axis = new THREE.Vector3(-Math.sin(th), Math.cos(th), 0);
     head.add(piv);
     petals.push(piv);
   }
-  // denti: tre corone
-  const toothGeo = new THREE.ConeGeometry(0.06, 0.34, 6).rotateX(Math.PI / 2);
-  const teeth = new THREE.InstancedMesh(toothGeo, new THREE.MeshStandardMaterial({ color: 0xeee2c8, roughness: 0.4 }), 3 * 30);
+  // corone di denti nella gola
+  const teeth = new THREE.InstancedMesh(toothGeo, toothMat, 3 * 28);
   {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), dv = new THREE.Vector3();
     let n = 0;
     for (let ring = 0; ring < 3; ring++) {
-      const r = 0.95 - ring * 0.2, z = 0.05 - ring * 0.35;
-      for (let i = 0; i < 30; i++) {
-        const a = (i / 30) * Math.PI * 2 + ring * 0.1;
-        e.set(Math.sin(a) * 0.9, -Math.cos(a) * 0.9, 0);
-        // dente rivolto verso il centro e un po' in avanti
-        q.setFromEuler(new THREE.Euler(-Math.sin(a) * 1.1, Math.cos(a) * 1.1, 0, 'XYZ'));
-        const s = 0.8 + (i % 3) * 0.25;
-        m.compose(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, z), q, new THREE.Vector3(s, s, s));
+      const r = 0.92 - ring * 0.2, z = -0.05 - ring * 0.32;
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2 + ring * 0.11;
+        dv.set(-Math.cos(a), -Math.sin(a), 0.35).normalize();
+        q.setFromUnitVectors(up, dv);
+        const sc = 1.1 + (i % 3) * 0.3 - ring * 0.2;
+        m.compose(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, z), q, new THREE.Vector3(sc, sc, sc));
         teeth.setMatrixAt(n++, m);
       }
     }
   }
   head.add(teeth);
-  const throat = new THREE.Mesh(new THREE.CircleGeometry(0.62, 24), new THREE.MeshStandardMaterial({ color: 0x1a0805, emissive: 0xff5a10, emissiveIntensity: 0.25 }));
-  throat.position.z = -0.75;
+  const throatMat = new THREE.MeshStandardMaterial({ color: 0x1a0805, emissive: 0xff5a10, emissiveIntensity: 0.25 });
+  const throat = new THREE.Mesh(new THREE.CircleGeometry(0.7, 24), throatMat);
+  throat.position.z = -0.9;
   head.add(throat);
 
-  // dosso di sabbia sopra la testa quando nuota vicino alla superficie
-  const moundGeo = new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-  {
-    // profilo a campana (bordi che sfumano nel terreno) e stessa sabbia del terreno (aMix = 0)
-    const p = moundGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < p.count; i++) {
-      const r = Math.hypot(p.getX(i), p.getZ(i));
-      p.setY(i, Math.exp(-r * r * 3.2));
-    }
-    moundGeo.computeVertexNormals();
-    moundGeo.setAttribute('aMix', new THREE.BufferAttribute(new Float32Array(p.count * 2), 2));
-  }
-  const mound = new THREE.Mesh(moundGeo, sandMat);
-  mound.receiveShadow = true;
-  scene.add(mound);
+  // sabbia spostata: punti (x, z, raggio, altezza, età) che il terreno solleva nello shader
+  type Bump = { x: number; z: number; r: number; h: number; age: number; life: number };
+  const bumps: Bump[] = [];
+  let bumpDist = 0;
 
   // ---------- stato ----------
   const s = {
@@ -130,6 +161,9 @@ export function createWorm(scene: THREE.Scene, sandMat: THREE.Material) {
     peak: 0,
     depth: 9,
     inSpice: 0,
+    jumpK: 1,
+    speedK: 1,
+    chargeK: 1,
   };
   // scia della testa: punti con distanza cumulata
   const px: number[] = [], py: number[] = [], pz: number[] = [];
@@ -147,6 +181,7 @@ export function createWorm(scene: THREE.Scene, sandMat: THREE.Material) {
     s.R = 4.6;
     s.segCount = 34;
     px.length = py.length = pz.length = 0;
+    bumps.length = 0;
     // scia iniziale dritta dietro la testa
     for (let i = 0; i < MAX_SEG * 3; i++) {
       const bx = x - Math.sin(yaw) * i * 0.8, bz = z - Math.cos(yaw) * i * 0.8;
@@ -168,8 +203,8 @@ export function createWorm(scene: THREE.Scene, sandMat: THREE.Material) {
     const fx = Math.sin(s.yaw), fz = Math.cos(s.yaw);
 
     if (!s.air) {
-      if (hold && s.stun <= 0) s.charge = Math.min(1, s.charge + dt * (0.85 + spiceBoost * 0.5));
-      const target = (24 + s.charge * 16 + s.inSpice * 4) * (s.stun > 0 ? 0.35 : 1);
+      if (hold && s.stun <= 0) s.charge = Math.min(1, s.charge + dt * (0.85 + spiceBoost * 0.5) * s.chargeK);
+      const target = (24 + s.charge * 16 + s.inSpice * 4) * s.speedK * (s.stun > 0 ? 0.35 : 1);
       s.speed += (target - s.speed) * Math.min(1, dt * 2.5);
       s.depth = 9 - s.charge * 5.5;
       const ty = g - s.depth;
@@ -193,7 +228,7 @@ export function createWorm(scene: THREE.Scene, sandMat: THREE.Material) {
       if (!hold && s.charge > 0.12 && s.stun <= 0) {
         // balzo: più carica = più alto; un crinale sotto la testa aiuta
         const slope = (heightAt(s.pos.x + fx * 8, s.pos.z + fz * 8) - g) / 8;
-        s.vy = 14 + s.charge * 30 + Math.min(0.7, Math.max(0, slope)) * 18;
+        s.vy = (14 + s.charge * 30 + Math.min(0.7, Math.max(0, slope)) * 18) * s.jumpK;
         s.air = true;
         s.airTime = 0;
         s.peak = s.pos.y;
@@ -285,16 +320,47 @@ export function createWorm(scene: THREE.Scene, sandMat: THREE.Material) {
     head.quaternion.setFromRotationMatrix(tmpM);
     head.scale.setScalar(s.R);
     for (const p of petals) {
-      p.quaternion.setFromAxisAngle(p.userData.axis as THREE.Vector3, s.mouth * 1.05);
+      p.quaternion.setFromAxisAngle(p.userData.axis as THREE.Vector3, s.mouth * 1.75 + Math.sin(wiggle * 1.7) * 0.04 * s.mouth);
     }
-    // dosso
+    throatMat.emissiveIntensity = 0.25 + s.mouth * 2.2;
+  }
+
+  /** Sabbia spostata: dosso sopra la testa, cresta che resta dietro, cratere dove emerge e rientra. */
+  function updateBumps(dt: number, moved: number) {
+    for (let i = bumps.length - 1; i >= 0; i--) {
+      bumps[i].age += dt;
+      if (bumps[i].age > bumps[i].life) bumps.splice(i, 1);
+    }
     const g = heightAt(s.pos.x, s.pos.z);
     const under = g - s.pos.y;
-    const k = s.air ? 0 : THREE.MathUtils.clamp(1 - (under - 3) / 8, 0, 1);
-    mound.visible = false; void k;
-    mound.position.set(s.pos.x + s.dir.x * 2, g - 0.4, s.pos.z + s.dir.z * 2);
-    mound.scale.set(s.R * 2.6, (1.2 + s.charge * 2.6) * k + 0.01, s.R * 3.4);
-    mound.rotation.y = s.yaw;
+    const k = s.air ? 0 : THREE.MathUtils.clamp(1 - (under - 3) / 9, 0, 1);
+    bumpDist += moved;
+    if (k > 0.05 && bumpDist > 6) {
+      bumpDist = 0;
+      bumps.push({ x: s.pos.x, z: s.pos.z, r: s.R * 1.7, h: (0.9 + s.charge * 1.2) * k, age: 0, life: 5 });
+      if (bumps.length > 40) bumps.shift();
+    }
+    return k;
+  }
+  function crater(x: number, z: number, power: number) {
+    bumps.push({ x, z, r: s.R * 2.6 * power, h: -2.2 * power, age: 0, life: 4 });
+    bumps.push({ x, z, r: s.R * 4.2 * power, h: 1.2 * power, age: 0, life: 4 });
+  }
+  /** Riempie gli uniform del terreno: dosso della testa + i punti più recenti. */
+  function fillTrail(out: THREE.Vector4[], headK: number) {
+    let n = 0;
+    if (headK > 0.02) {
+      out[n++].set(s.pos.x + s.dir.x * s.R, s.pos.z + s.dir.z * s.R, s.R * 1.7, (1.4 + s.charge * 3.2) * headK);
+      // gola davanti: la sabbia si avvalla dove sta per aprirsi
+      if (s.charge > 0.5) out[n++].set(s.pos.x + s.dir.x * s.R * 2.2, s.pos.z + s.dir.z * s.R * 2.2, s.R * 0.9, -(s.charge - 0.5) * 2.4 * headK);
+    }
+    for (let i = bumps.length - 1; i >= 0 && n < out.length; i--) {
+      const b = bumps[i];
+      const t = b.age / b.life;
+      const f = (1 - t) * (1 - t) * Math.min(1, b.age * 6 + (b.h < 0 ? 1 : 0.2));
+      out[n++].set(b.x, b.z, b.r * (1 + t * 0.3), b.h * f);
+    }
+    for (; n < out.length; n++) out[n].w = 0;
   }
 
   /** Allunga il verme (mangiare fa crescere). */
@@ -303,6 +369,6 @@ export function createWorm(scene: THREE.Scene, sandMat: THREE.Material) {
     s.R = Math.min(7.5, 4.6 + (s.segCount - 34) * 0.035);
   }
 
-  return { s, reset, update, grow, along, head, segs };
+  return { s, reset, update, grow, along, head, segs, updateBumps, crater, fillTrail };
 }
 export type Worm = ReturnType<typeof createWorm>;

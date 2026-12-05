@@ -5,11 +5,14 @@ import * as THREE from 'three';
 import { heightAt, rockAt, spiceAt } from './world';
 
 export const CHUNK = 192;
+export const TRAIL_N = 24;
 
 export const sandUniforms = {
   uTime: { value: 0 },
   uStorm: { value: 0 },
   uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.3) },
+  // sabbia spostata dal verme: (x, z, raggio, altezza) per punto; altezza 0 = spento
+  uTrail: { value: Array.from({ length: TRAIL_N }, () => new THREE.Vector4(0, 0, 1, 0)) },
 };
 
 const GLSL_NOISE = /* glsl */ `
@@ -23,10 +26,27 @@ export function makeSandMaterial(): THREE.MeshStandardMaterial {
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, sandUniforms);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aMix;\nvarying vec2 vMix;\nvarying vec3 vWp;\nvarying float vSlope;')
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec2 aMix; varying vec2 vMix; varying vec3 vWp; varying float vSlope;
+        uniform vec4 uTrail[${TRAIL_N}];
+        // dosso e solco: somma di campane; restituisce (altezza, d/dx, d/dz)
+        vec3 wormDisp(vec2 p){ vec3 r = vec3(0.);
+          for (int i = 0; i < ${TRAIL_N}; i++){ vec4 t = uTrail[i]; if (t.w == 0.) continue;
+            vec2 d = p - t.xy; float k = 1. / (t.z * t.z); float e = t.w * exp(-dot(d, d) * k);
+            r += vec3(e, -2. * d.x * k * e, -2. * d.y * k * e); }
+          return r; }`,
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+        vec3 wd = wormDisp((modelMatrix * vec4(position, 1.)).xz) * (1. - smoothstep(.2, .5, aMix.x));
+        objectNormal = normalize(objectNormal + vec3(-wd.y, 0., -wd.z) * objectNormal.y);`,
+      )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvMix = aMix;\nvWp = (modelMatrix * vec4(transformed, 1.)).xyz;\nvSlope = 1. - normal.y;',
+        '#include <begin_vertex>\ntransformed.y += wd.x;\nvMix = aMix;\nvWp = (modelMatrix * vec4(transformed, 1.)).xyz;\nvSlope = 1. - objectNormal.y;',
       );
     sh.fragmentShader = sh.fragmentShader
       .replace(
@@ -130,7 +150,7 @@ function buildGeometry(cx: number, cz: number, n: number): THREE.BufferGeometry 
 export function createTerrain(scene: THREE.Scene, radius: number) {
   const mat = makeSandMaterial();
   const chunks = new Map<string, Chunk>();
-  const lodFor = (d: number) => (d <= 1 ? 64 : d <= 2 ? 32 : 16);
+  const lodFor = (d: number) => (d === 0 ? 96 : d <= 1 ? 64 : d <= 2 ? 32 : 16);
 
   function want(px: number, pz: number) {
     const ccx = Math.floor(px / CHUNK), ccz = Math.floor(pz / CHUNK);

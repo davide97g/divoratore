@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { heightAt, rockAt, spiceAt } from './world';
 import type { Fx } from './fx';
 
-export type Kind = 'harvester' | 'carrier' | 'truck' | 'walker' | 'thumper' | 'drone';
+export type Kind = 'harvester' | 'carrier' | 'truck' | 'walker' | 'thumper' | 'drone' | 'hunter' | 'mine';
 
 export const INFO: Record<Kind, { pts: number; food: number; mass: number; radius: number; name: string }> = {
   harvester: { pts: 500, food: 40, mass: 6, radius: 9, name: 'Mietitrice' },
@@ -13,6 +13,8 @@ export const INFO: Record<Kind, { pts: number; food: number; mass: number; radiu
   walker: { pts: 20, food: 3, mass: 0.25, radius: 1.5, name: 'Pellegrino' },
   thumper: { pts: 10, food: 1, mass: 0, radius: 1.5, name: 'Battitore' },
   drone: { pts: 150, food: 6, mass: 1, radius: 4, name: 'Ricognitore' },
+  hunter: { pts: 250, food: 10, mass: 1.5, radius: 4, name: 'Cacciatore' },
+  mine: { pts: 0, food: -22, mass: 0, radius: 2.5, name: 'Carica sonica' },
 };
 
 export type Ent = {
@@ -35,6 +37,9 @@ export type Ent = {
   home?: { x: number; z: number };
   alt?: number;
   piston?: THREE.Object3D;
+  golden?: boolean;
+  beam?: THREE.Mesh;
+  dropT?: number;
 };
 
 // ---------- kit ----------
@@ -199,6 +204,46 @@ function buildDrone(): { g: THREE.Group; lights: THREE.Mesh[] } {
   return { g, lights: [lamp, spot as unknown as THREE.Mesh] };
 }
 
+function buildHunter(): { g: THREE.Group; lamps: THREE.Mesh[]; dish: THREE.Object3D } {
+  const g = new THREE.Group();
+  const body = mat(0x4a4d52, 0.5, 0.55), dark = mat(DARK, 0.85, 0.3), red = mat(0xb8321e, 0.55, 0.2);
+  for (const sx of [-1, 1]) for (const z of [-1.8, 1.8]) cyl(g, 0.95, 0.8, sx * 1.9, 0.95, z, dark, 'x');
+  box(g, 3.2, 1.2, 6, 0, 1.6, 0, body);
+  box(g, 3.25, 0.35, 6.05, 0, 2.05, 0, red);
+  box(g, 2.4, 1.1, 2.2, 0, 2.6, 0.6, body);
+  box(g, 2.2, 0.6, 0.12, 0, 2.75, 1.72, mat(GLASS, 0.15, 0.6), false);
+  // rastrelliera delle cariche dietro
+  for (let i = 0; i < 3; i++) cyl(g, 0.32, 0.9, -0.8 + i * 0.8, 2.4, -2.2, red);
+  const dish = new THREE.Group();
+  dish.position.set(0, 3.4, -0.6);
+  cyl(dish, 0.08, 0.8, 0, 0, 0, dark);
+  const d = new THREE.Mesh(new THREE.SphereGeometry(0.75, 12, 6, 0, Math.PI * 2, 0, Math.PI / 3), mat(0xc8c4bc, 0.4, 0.7));
+  d.rotation.x = Math.PI / 2;
+  d.position.set(0, 0.45, 0);
+  dish.add(d);
+  g.add(dish);
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xff3020, emissive: 0xff2010, emissiveIntensity: 0.5 });
+  const lamps = [sphere(g, 0.25, 0, 3.25, 0.2, lampMat)];
+  return { g, lamps, dish };
+}
+
+function buildMine(): { g: THREE.Group; lamps: THREE.Mesh[] } {
+  const g = new THREE.Group();
+  const red = mat(0xb8321e, 0.5, 0.4), steel = mat(STEEL, 0.4, 0.8);
+  cyl(g, 0.55, 1.1, 0, 0.45, 0, red);
+  cyl(g, 0.65, 0.18, 0, 1.0, 0, steel);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const sp = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.5, 5), steel);
+    sp.position.set(Math.cos(a) * 0.6, 0.55, Math.sin(a) * 0.6);
+    sp.rotation.set(Math.sin(a) * 1.4, 0, -Math.cos(a) * 1.4);
+    g.add(sp);
+  }
+  const lampMat = new THREE.MeshStandardMaterial({ color: 0xff3020, emissive: 0xff2010, emissiveIntensity: 1 });
+  const lamps = [sphere(g, 0.22, 0, 1.2, 0, lampMat)];
+  return { g, lamps };
+}
+
 // ---------- gestione ----------
 export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
   ENV = env;
@@ -269,6 +314,43 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
     const d = buildDrone();
     add('drone', d.g, p.x, p.z, Math.random() * 6.28, { lights: d.lights, speed: 18, alt: 16 + Math.random() * 10, home: p });
   }
+  function spawnHunter(cx: number, cz: number, near?: { x: number; z: number }) {
+    const p = near
+      ? { x: near.x + (Math.random() - 0.5) * 50, z: near.z + (Math.random() - 0.5) * 50 }
+      : randomRing(cx, cz, 300, 600, (x, z) => rockAt(x, z) === 0);
+    if (!p || rockAt(p.x, p.z) > 0.05) return;
+    const h = buildHunter();
+    const e = add('hunter', h.g, p.x, p.z, Math.random() * 6.28, { lamps: h.lamps, speed: 12, dropT: 2 });
+    e.piston = h.dish;
+    if (near) e.home = { x: near.x, z: near.z };
+  }
+  function dropMine(x: number, z: number) {
+    if (rockAt(x, z) > 0.05) return;
+    const m = buildMine();
+    add('mine', m.g, x, z, 0, { lamps: m.lamps });
+  }
+  /** Mietitrice d'oro: piena di spezia, fascio di luce verso il cielo, scortata da due cacciatori. */
+  function spawnGolden(cx: number, cz: number): Ent | null {
+    const p = randomRing(cx, cz, 280, 520, (x, z) => spiceAt(x, z) > 0.5 && rockAt(x, z) === 0);
+    if (!p) return null;
+    const h = buildHarvester();
+    const gold = new THREE.MeshStandardMaterial({ color: 0xffc23a, roughness: 0.3, metalness: 0.85, envMap: ENV, envMapIntensity: 1.2 });
+    h.g.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && (m.material as THREE.MeshStandardMaterial).color?.getHex() === PAINT) m.material = gold;
+    });
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.5, 5, 400, 16, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }),
+    );
+    beam.position.y = 200;
+    h.g.add(beam);
+    const e = add('harvester', h.g, p.x, p.z, Math.random() * 6.28, { lamps: h.lamps, lights: h.lights, speed: 2.5, home: p, golden: true, beam });
+    spawnHunter(cx, cz, p);
+    spawnHunter(cx, cz, p);
+    return e;
+  }
+
   function callCarrier(h: Ent) {
     const a = Math.random() * 6.28;
     const g = buildCarrier();
@@ -318,19 +400,20 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
     if (ents.filter((e) => e.kind === 'truck' && !e.leader).length < 2) spawnConvoy(wx, wz);
     if (ents.filter((e) => e.kind === 'walker').length < 14) spawnWalkers(wx, wz);
     if (elapsed > 45 && count('drone') < 2 + Math.min(2, Math.floor(elapsed / 120))) spawnDrone(wx, wz);
+    if (elapsed > 50 && count('hunter') < Math.min(4, 1 + Math.floor((elapsed - 50) / 80))) spawnHunter(wx, wz);
 
     for (let i = ents.length - 1; i >= 0; i--) {
       const e = ents[i];
       e.t += dt;
       const dx = e.x - wx, dz = e.z - wz;
       const dist = Math.hypot(dx, dz);
-      if (dist > 1100 && e.kind !== 'carrier') {
+      if (dist > 1100 && e.kind !== 'carrier' && !e.golden) {
         remove(e);
         continue;
       }
-      if (e.state === 'idle' && dist < noise && e.kind !== 'thumper' && e.kind !== 'carrier') alert(e);
+      if (e.state === 'idle' && dist < noise && e.kind !== 'thumper' && e.kind !== 'carrier' && e.kind !== 'mine') alert(e);
       e.alertT += dt;
-      const frozen = storm > 0.6 && e.kind !== 'carrier' && e.kind !== 'drone';
+      const frozen = storm > 0.6 && e.kind !== 'carrier' && e.kind !== 'drone' && e.kind !== 'mine';
       switch (e.kind) {
         case 'harvester': {
           if (e.state === 'lift') {
@@ -463,6 +546,39 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
           if (e.t > 50) { remove(e); continue; }
           break;
         }
+        case 'hunter': {
+          if (e.piston) e.piston.rotation.y += dt * (e.state === 'alert' ? 6 : 1.5);
+          (e.lamps[0].material as THREE.MeshStandardMaterial).emissiveIntensity = e.state === 'alert' ? (Math.sin(e.t * 10) > 0 ? 4 : 0.3) : 0.5 + night * 2;
+          if (frozen) { e.y = heightAt(e.x, e.z); break; }
+          let tx: number, tz: number, sp: number;
+          if (e.state === 'alert') {
+            // insegue il rumore del verme e semina cariche soniche sul suo percorso
+            tx = wx; tz = wz; sp = 15;
+            e.dropT = (e.dropT ?? 3) - dt;
+            if (e.dropT <= 0 && dist < 260) { dropMine(e.x - Math.sin(e.yaw) * 4, e.z - Math.cos(e.yaw) * 4); e.dropT = 3.2 + Math.random() * 1.5; }
+            if (dist < 45) { tx = e.x + dx; tz = e.z + dz; } // troppo vicino: si allontana
+          } else {
+            const h = e.home ?? { x: e.x, z: e.z };
+            const a = e.t * 0.12 + e.id;
+            tx = h.x + Math.cos(a) * 60; tz = h.z + Math.sin(a) * 60; sp = 8;
+          }
+          const want = Math.atan2(tx - e.x, tz - e.z);
+          let d = want - e.yaw;
+          d = Math.atan2(Math.sin(d), Math.cos(d));
+          if (rockAt(e.x + Math.sin(e.yaw) * 18, e.z + Math.cos(e.yaw) * 18) > 0.05) e.yaw += dt * 2;
+          else e.yaw += THREE.MathUtils.clamp(d, -dt * 1.6, dt * 1.6);
+          e.x += Math.sin(e.yaw) * sp * dt;
+          e.z += Math.cos(e.yaw) * sp * dt;
+          e.y = heightAt(e.x, e.z);
+          if (Math.random() < dt * 7) fx.dust(e.x - Math.sin(e.yaw) * 3, e.y + 0.6, e.z - Math.cos(e.yaw) * 3, 1);
+          break;
+        }
+        case 'mine': {
+          e.y = heightAt(e.x, e.z);
+          (e.lamps[0].material as THREE.MeshStandardMaterial).emissiveIntensity = (e.t * 2) % 1 < 0.25 ? 5 : 0.4;
+          if (e.t > 45) { remove(e); continue; }
+          break;
+        }
         case 'drone': {
           // gira in cerchio sopra la zona; in allarme insegue il verme da lontano
           const h = e.home!;
@@ -483,7 +599,8 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
       e.g.position.set(e.x, e.y, e.z);
       e.g.rotation.y = e.yaw;
       // inclinazione sul pendio (veicoli a terra)
-      if (e.kind === 'harvester' && e.state !== 'lift' || e.kind === 'truck') {
+      if (e.beam) e.beam.rotation.y += dt * 0.5;
+      if (e.kind === 'harvester' && e.state !== 'lift' || e.kind === 'truck' || e.kind === 'hunter') {
         const f = 6;
         const hf = heightAt(e.x + Math.sin(e.yaw) * f, e.z + Math.cos(e.yaw) * f), hb = heightAt(e.x - Math.sin(e.yaw) * f, e.z - Math.cos(e.yaw) * f);
         e.g.rotation.x = -Math.atan2(hf - hb, 2 * f);
@@ -506,6 +623,6 @@ export function createPrey(scene: THREE.Scene, fx: Fx, env: THREE.Texture) {
     for (const e of [...ents]) remove(e);
   }
 
-  return { ents, update, remove, alert, setNight, clear, spawnHarvester, spawnConvoy, spawnWalkers };
+  return { ents, update, remove, alert, setNight, clear, spawnHarvester, spawnConvoy, spawnWalkers, spawnGolden, spawnHunter };
 }
 export type Prey = ReturnType<typeof createPrey>;
